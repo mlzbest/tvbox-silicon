@@ -19,7 +19,6 @@ enum QALaunch {
         case "music": .music
         case "manga": .manga
         case "novels": .novels
-        case "rss": .rss
         case "search": .search
         case "sites": .sites
         case "favorites": .favorites
