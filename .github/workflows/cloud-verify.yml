@@ -1,0 +1,60 @@
+# Cloud verify for the RSS stacked PRs (#6242/#6245/#6246) on mlzbest's fork.
+# Lives only on the cloud-verify-rss branch; never part of the RSS PR branches.
+name: Cloud Verify (RSS)
+
+on:
+  push:
+    branches: [cloud-verify-rss]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-verify-rss
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    # macos-latest carries the newest stable Xcode (Swift 6, iOS/tvOS 17 deployment
+    # targets in project.yml build fine there); the project references iOS 26/27
+    # behaviour in comments, so the newest image is the safest match.
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          java -version || true
+          mvn -version | head -1 || true
+
+      # Scripts/build-java-host.sh wants JDK 19+ (/usr/libexec/java_home -v 19)
+      # and Maven; pin a known JDK so JAVA_HOME is set for the scripts.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # FFmpeg/libass builds are cached by recipe signature under ~/Library/Caches;
+      # restoring them turns reruns from ~10+ minutes of C builds into a link step.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/tvbox-ffmpeg
+            ~/Library/Caches/tvbox-libass
+          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh') }}
+          restore-keys: apple-media-
+
+      - name: Verify (three platform builds + tests)
+        run: VERIFY_DIRECT=1 bash Scripts/verify.sh
+
+      - name: Upload verify logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-logs
+          path: build/verify-*.log
+          if-no-files-found: ignore
