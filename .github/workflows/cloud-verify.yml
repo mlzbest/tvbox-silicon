@@ -91,7 +91,7 @@ jobs:
               CODE_SIGNING_ALLOWED=NO build > "build/verify-$folder.log" 2>&1 || true
             # Compile errors fail; undefined-symbol link errors vs the stub
             # runtime are expected (real libTVAppleRuntime.a is not in git).
-            if grep -E ': error:' "build/verify-$folder.log" | grep -vE 'Undefined symbols|ld: ' > "build/verify-$folder-errors.txt"; then
+            if grep -E ': error:' "build/verify-$folder.log" | grep -vE 'Undefined symbols|ld: |linker command failed' > "build/verify-$folder-errors.txt"; then
               if [ -s "build/verify-$folder-errors.txt" ]; then
                 echo "$platform compile errors:"; cat "build/verify-$folder-errors.txt"; fail=1
               else echo "$platform compile passed (link vs stub runtime ignored)"; fi
