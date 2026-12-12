@@ -19,7 +19,7 @@ jobs:
     # macos-latest carries the newest stable Xcode (Swift 6, iOS/tvOS 17 deployment
     # targets in project.yml build fine there); the project references iOS 26/27
     # behaviour in comments, so the newest image is the safest match.
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +28,8 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
+          ls /Applications | grep -i xcode || true
+          echo "::notice::toolchain: $(xcodebuild -version | tr '\n' ' ') / $(swift --version 2>&1 | head -1) / $(sw_vers -productVersion)"
           java -version || true
           mvn -version | head -1 || true
 
