@@ -40,7 +40,9 @@ jobs:
 
       # FFmpeg/libass builds are cached by recipe signature under ~/Library/Caches;
       # restoring them turns reruns from ~10+ minutes of C builds into a link step.
-      - uses: actions/cache@v4
+      # Split restore/save: actions/cache's post step is skipped when the job
+      # fails, which would throw away the FFmpeg/libass builds every round.
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/Library/Caches/tvbox-ffmpeg
@@ -48,8 +50,32 @@ jobs:
           key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh') }}
           restore-keys: apple-media-
 
+      # Job logs and artifacts need repo admin rights to download, so on
+      # failure also surface the first error lines as annotations (readable
+      # through the public check-runs API) for whoever is watching the run.
       - name: Verify (three platform builds + tests)
-        run: VERIFY_DIRECT=1 bash Scripts/verify.sh
+        run: |
+          set -o pipefail
+          mkdir -p build
+          if VERIFY_DIRECT=1 bash Scripts/verify.sh 2>&1 | tee build/verify-main.log; then
+            exit 0
+          fi
+          {
+            grep -hE ': error:|BUILD FAILED|error: ' build/verify-*.log 2>/dev/null | head -8
+            grep -E 'failed|FAIL|error:' build/verify-main.log | tail -8
+          } | sort -u | head -10 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done
+          exit 1
+
+      - name: Save media cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/Library/Caches/tvbox-ffmpeg
+            ~/Library/Caches/tvbox-libass
+          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh') }}
 
       - name: Upload verify logs
         if: failure()
