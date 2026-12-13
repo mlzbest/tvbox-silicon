@@ -1,3 +1,4 @@
+// Verify branch: subscription Note field omitted (absent from verify base). Re-run #43: run #42 compiles green, test timed out on a slow runner.
 import SwiftUI
 import TVCore
 import UniformTypeIdentifiers
