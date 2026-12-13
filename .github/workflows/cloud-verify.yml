@@ -65,10 +65,10 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p build
-          # Parallel test execution (was --no-parallel). The two skipped
-          # tests are the known pre-existing CI failures; if parallel runs
-          # expose new timing flakes, revert this line first.
-          swift test --skip theLastSegmentIsMadeAfterAnAbandonedRead --skip vp9HLSPictureIsConvertedAndItsSoundPlaysFromTheSource 2>&1 | tee build/verify-tests.log || {
+          # Serial test execution: parallel runs hung/timed out (runs #34/#35,
+          # 2026-12-13), so --no-parallel stays. Two skipped tests are the
+          # known pre-existing CI failures.
+          swift test --no-parallel --skip theLastSegmentIsMadeAfterAnAbandonedRead --skip vp9HLSPictureIsConvertedAndItsSoundPlaysFromTheSource 2>&1 | tee build/verify-tests.log || {
             grep -E '✘|recorded an issue|error:' build/verify-tests.log | head -20 | while IFS= read -r line; do echo "::error::${line}"; done
             exit 1
           }
