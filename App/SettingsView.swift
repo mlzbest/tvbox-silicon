@@ -1,4 +1,4 @@
-// Verify branch: subscription Note field omitted (absent from verify base). Re-run #43: run #42 compiles green, test timed out on a slow runner.
+// Verify branch: subscription Note field omitted (absent from verify base). Re-run #44: run #43 jobs not acquired by hosted runner (infra), iOS compile passed.
 import SwiftUI
 import TVCore
 import UniformTypeIdentifiers
