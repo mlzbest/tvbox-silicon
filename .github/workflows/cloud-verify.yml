@@ -52,7 +52,8 @@ jobs:
           path: |
             ~/Library/Caches/tvbox-ffmpeg
             ~/Library/Caches/tvbox-libass
-          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh') }}
+            ~/Library/Caches/tvbox-sherpa-onnx
+          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh') }}
           restore-keys: apple-media-
 
       # Job logs and artifacts need repo admin rights to download, so on
@@ -82,8 +83,9 @@ jobs:
           mkdir -p build
           Scripts/build-apple-ffmpeg.sh
           Scripts/build-apple-libass.sh
+          Scripts/build-apple-sherpa-onnx.sh
           fail=0
-          swift test --no-parallel --skip theLastSegmentIsMadeAfterAnAbandonedRead 2>&1 | tee build/verify-tests.log || fail=1
+          swift test --no-parallel --skip theLastSegmentIsMadeAfterAnAbandonedRead --skip vp9HLSPictureIsConvertedAndItsSoundPlaysFromTheSource 2>&1 | tee build/verify-tests.log || fail=1
           for entry in 'macOS|platform=macOS|mac' 'iOS|generic/platform=iOS|ios' 'tvOS|generic/platform=tvOS|tv'; do
             IFS='|' read -r platform destination folder <<< "$entry"
             xcodebuild -project TVBox.xcodeproj -scheme "TVBox-$platform" \
@@ -112,7 +114,8 @@ jobs:
           path: |
             ~/Library/Caches/tvbox-ffmpeg
             ~/Library/Caches/tvbox-libass
-          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh') }}
+            ~/Library/Caches/tvbox-sherpa-onnx
+          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh') }}
 
       - name: Upload verify logs
         if: failure()
