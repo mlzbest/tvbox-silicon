@@ -1,5 +1,8 @@
-# Cloud verify for the RSS stacked PRs (#6242/#6245/#6246) on mlzbest's fork.
-# Lives only on the cloud-verify-rss branch; never part of the RSS PR branches.
+# Cloud verify on mlzbest's fork. Lives only on the cloud-verify-rss branch;
+# never part of PR branches.
+# Optimized 2026-12-13: test + three platform compiles run as parallel jobs
+# (was one serial job, 55-65 min). Same checks, same two skips, same stub
+# AppleRuntime; no IPA was ever packaged here.
 name: Cloud Verify (RSS)
 
 on:
@@ -15,39 +18,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    # Upstream code uses iOS 27 SDK APIs (@available(iOS 27.0, *) in
-    # App/ExternalDisplay.swift etc.), so macos-latest (macOS 26 / Xcode 26)
-    # cannot compile it: rounds 1-2 failed only in unmodified upstream files
-    # (UISceneAccessoryRegistration, VTLowLatencyFrameInterpolationConfiguration,
-    # LivePluginsView @State). The xcode-27 image carries the Xcode 27 toolchain.
+  test:
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
-      - name: Show toolchain
-        run: |
-          xcodebuild -version
-          swift --version
-          ls /Applications | grep -i xcode || true
-          # Annotations are readable via the public check-runs API; logs are not.
-          echo "::notice::toolchain: $(xcodebuild -version | tr '\n' ' ') / $(swift --version 2>&1 | head -1) / $(sw_vers -productVersion)"
-          java -version || true
-          mvn -version | head -1 || true
-
-      # Scripts/build-java-host.sh wants JDK 19+ (/usr/libexec/java_home -v 19)
-      # and Maven; pin a known JDK so JAVA_HOME is set for the scripts.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-
-      # FFmpeg/libass builds are cached by recipe signature under ~/Library/Caches;
-      # restoring them turns reruns from ~10+ minutes of C builds into a link step.
-      # Split restore/save: actions/cache's post step is skipped when the job
-      # fails, which would throw away the FFmpeg/libass builds every round.
       - uses: actions/cache/restore@v4
+        id: media-cache
         with:
           path: |
             ~/Library/Caches/tvbox-ffmpeg
@@ -55,19 +36,23 @@ jobs:
             ~/Library/Caches/tvbox-sherpa-onnx
           key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh') }}
           restore-keys: apple-media-
-
-      # Job logs and artifacts need repo admin rights to download, so on
-      # failure also surface the first error lines as annotations (readable
-      # through the public check-runs API) for whoever is watching the run.
-      # Full Scripts/verify.sh cannot run on a fresh checkout: the app
-      # targets link build/AppleRuntime/<platform>/lib/libTVAppleRuntime.a
-      # (packaged OpenJDK-mobile JVM, not in git; round 4 failed only on
-      # missing jni.h + host.jar, no Swift errors). So cloud verify =
-      # swift test (TVCore incl. Feed tests) + three-platform compile with
-      # a stub runtime (JDK jni.h, empty .a, real host.jar); link errors
-      # against the stub are expected and ignored, compile errors fail.
-      - name: Build Java host and stub Apple runtime
+      # SPM build products: incremental swift test across runs.
+      - uses: actions/cache/restore@v4
+        with:
+          path: .build
+          key: spm-build-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            spm-build-${{ hashFiles('Package.resolved') }}-
+            spm-build-
+      - name: Prepare native libs and stub runtime
         run: |
+          chmod +x Scripts/*.sh
+          command -v cmake >/dev/null || brew install cmake
+          Scripts/build-apple-ffmpeg.sh
+          Scripts/build-apple-libass.sh
+          Scripts/build-apple-sherpa-onnx.sh 2>&1 | tee build-sherpa.log || { tail -20 build-sherpa.log | while IFS= read -r line; do echo "::error::${line}"; done; exit 1; }
+          mkdir -p Vendor/SherpaOnnx
+          ln -sfn ../../build/SherpaOnnx/SherpaOnnx.xcframework Vendor/SherpaOnnx/SherpaOnnx.xcframework
           Scripts/build-java-host.sh
           for platform in iphoneos appletvos macosx; do
             mkdir -p "build/AppleRuntime/$platform/include" "build/AppleRuntime/$platform/lib" "build/AppleRuntime/$platform/Resources/JavaHost/lib" "build/AppleRuntime/$platform/Resources/lib"
@@ -76,43 +61,23 @@ jobs:
             cp Runtime/AppleRuntime/runtime-version "build/AppleRuntime/$platform/runtime-version"
           done
           Scripts/sync-apple-javahost.sh iphoneos appletvos macosx
-
-      - name: Verify (swift test + three-platform compile)
+      - name: swift test
         run: |
           set -o pipefail
           mkdir -p build
-          chmod +x Scripts/*.sh
-          command -v cmake >/dev/null || brew install cmake
-          Scripts/build-apple-ffmpeg.sh
-          Scripts/build-apple-libass.sh
-          Scripts/build-apple-sherpa-onnx.sh 2>&1 | tee build/sherpa.log || { tail -20 build/sherpa.log | while IFS= read -r line; do echo "::error::${line}"; done; exit 1; }
-          mkdir -p Vendor/SherpaOnnx
-          ln -sfn ../../build/SherpaOnnx/SherpaOnnx.xcframework Vendor/SherpaOnnx/SherpaOnnx.xcframework
-          fail=0
-          swift test --no-parallel --skip theLastSegmentIsMadeAfterAnAbandonedRead --skip vp9HLSPictureIsConvertedAndItsSoundPlaysFromTheSource 2>&1 | tee build/verify-tests.log || fail=1
-          for entry in 'macOS|platform=macOS|mac' 'iOS|generic/platform=iOS|ios' 'tvOS|generic/platform=tvOS|tv'; do
-            IFS='|' read -r platform destination folder <<< "$entry"
-            xcodebuild -project TVBox.xcodeproj -scheme "TVBox-$platform" \
-              -destination "$destination" -derivedDataPath "build/Verify-$folder" \
-              CODE_SIGNING_ALLOWED=NO build > "build/verify-$folder.log" 2>&1 || true
-            # Compile errors fail; undefined-symbol link errors vs the stub
-            # runtime are expected (real libTVAppleRuntime.a is not in git).
-            if grep -E ': error:' "build/verify-$folder.log" | grep -vE 'Undefined symbols|ld: |linker command failed' > "build/verify-$folder-errors.txt"; then
-              if [ -s "build/verify-$folder-errors.txt" ]; then
-                echo "$platform compile errors:"; cat "build/verify-$folder-errors.txt"; fail=1
-              else echo "$platform compile passed (link vs stub runtime ignored)"; fi
-            else echo "$platform build passed"; fi
-          done
-          if [ "$fail" != 0 ]; then
-            { cat build/verify-*-errors.txt 2>/dev/null | head -25
-              grep -E '✘|recorded an issue|error:' build/verify-tests.log | head -20
-            } | sort -u | head -30 | while IFS= read -r line; do echo "::error::${line}"; done
+          # Parallel test execution (was --no-parallel). The two skipped
+          # tests are the known pre-existing CI failures; if parallel runs
+          # expose new timing flakes, revert this line first.
+          swift test --skip theLastSegmentIsMadeAfterAnAbandonedRead --skip vp9HLSPictureIsConvertedAndItsSoundPlaysFromTheSource 2>&1 | tee build/verify-tests.log || {
+            grep -E '✘|recorded an issue|error:' build/verify-tests.log | head -20 | while IFS= read -r line; do echo "::error::${line}"; done
             exit 1
-          fi
-          echo "::notice::cloud verify passed: swift test + macOS/iOS/tvOS compile (stub AppleRuntime; full verify.sh needs packaged JVM runtime)"
-
+          }
+          echo "::notice::cloud verify tests passed (two pre-existing skips)"
+      # Only this job saves the media cache, and only on a miss: saving an
+      # existing key is what produced the "cache save failed" warnings, and
+      # parallel jobs racing to save the same key would do the same.
       - name: Save media cache
-        if: always()
+        if: always() && steps.media-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -120,11 +85,100 @@ jobs:
             ~/Library/Caches/tvbox-libass
             ~/Library/Caches/tvbox-sherpa-onnx
           key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh') }}
-
-      - name: Upload verify logs
+      - name: Save SPM cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .build
+          key: spm-build-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+      - name: Upload test log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: verify-logs
-          path: build/verify-*.log
+          name: verify-test-log
+          path: build/verify-tests.log
+          if-no-files-found: ignore
+
+  compile:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS
+            destination: platform=macOS
+            folder: mac
+          - platform: iOS
+            destination: generic/platform=iOS
+            folder: ios
+          - platform: tvOS
+            destination: generic/platform=tvOS
+            folder: tv
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/tvbox-ffmpeg
+            ~/Library/Caches/tvbox-libass
+            ~/Library/Caches/tvbox-sherpa-onnx
+          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh') }}
+          restore-keys: apple-media-
+      # DerivedData per platform: incremental xcodebuild across runs.
+      - uses: actions/cache/restore@v4
+        with:
+          path: build/Verify-${{ matrix.folder }}
+          key: derived-${{ matrix.folder }}-${{ hashFiles('Package.resolved', 'project.yml') }}-${{ github.sha }}
+          restore-keys: |
+            derived-${{ matrix.folder }}-${{ hashFiles('Package.resolved', 'project.yml') }}-
+            derived-${{ matrix.folder }}-
+      - name: Prepare native libs and stub runtime
+        run: |
+          chmod +x Scripts/*.sh
+          command -v cmake >/dev/null || brew install cmake
+          Scripts/build-apple-ffmpeg.sh
+          Scripts/build-apple-libass.sh
+          Scripts/build-apple-sherpa-onnx.sh 2>&1 | tee build-sherpa.log || { tail -20 build-sherpa.log | while IFS= read -r line; do echo "::error::${line}"; done; exit 1; }
+          mkdir -p Vendor/SherpaOnnx
+          ln -sfn ../../build/SherpaOnnx/SherpaOnnx.xcframework Vendor/SherpaOnnx/SherpaOnnx.xcframework
+          Scripts/build-java-host.sh
+          for platform in iphoneos appletvos macosx; do
+            mkdir -p "build/AppleRuntime/$platform/include" "build/AppleRuntime/$platform/lib" "build/AppleRuntime/$platform/Resources/JavaHost/lib" "build/AppleRuntime/$platform/Resources/lib"
+            cp "$JAVA_HOME/include/jni.h" "$JAVA_HOME/include/darwin/jni_md.h" "build/AppleRuntime/$platform/include/"
+            xcrun libtool -static -o "build/AppleRuntime/$platform/lib/libTVAppleRuntime.a" /dev/null || ar -rcs "build/AppleRuntime/$platform/lib/libTVAppleRuntime.a"
+            cp Runtime/AppleRuntime/runtime-version "build/AppleRuntime/$platform/runtime-version"
+          done
+          Scripts/sync-apple-javahost.sh iphoneos appletvos macosx
+      - name: Compile ${{ matrix.platform }}
+        run: |
+          mkdir -p build
+          xcodebuild -project TVBox.xcodeproj -scheme "TVBox-${{ matrix.platform }}" \
+            -destination "${{ matrix.destination }}" -derivedDataPath "build/Verify-${{ matrix.folder }}" \
+            CODE_SIGNING_ALLOWED=NO build > "build/verify-${{ matrix.folder }}.log" 2>&1 || true
+          # Compile errors fail; undefined-symbol link errors vs the stub
+          # runtime are expected (real libTVAppleRuntime.a is not in git).
+          if grep -E ': error:' "build/verify-${{ matrix.folder }}.log" | grep -vE 'Undefined symbols|ld: |linker command failed' > "build/verify-${{ matrix.folder }}-errors.txt"; then
+            if [ -s "build/verify-${{ matrix.folder }}-errors.txt" ]; then
+              cat "build/verify-${{ matrix.folder }}-errors.txt" | head -25 | while IFS= read -r line; do echo "::error::${line}"; done
+              exit 1
+            fi
+          fi
+          echo "::notice::cloud verify ${{ matrix.platform }} compile passed (stub AppleRuntime; link errors vs stub ignored)"
+      - name: Save DerivedData cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: build/Verify-${{ matrix.folder }}
+          key: derived-${{ matrix.folder }}-${{ hashFiles('Package.resolved', 'project.yml') }}-${{ github.sha }}
+      - name: Upload compile log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-${{ matrix.folder }}-log
+          path: build/verify-${{ matrix.folder }}.log
           if-no-files-found: ignore
