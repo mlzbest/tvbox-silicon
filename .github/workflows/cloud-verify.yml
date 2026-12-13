@@ -1,0 +1,103 @@
+# Cloud verification for the #5086 item 13 subtitle-font change — FORK ONLY.
+# Do NOT include this file in the pull request diff. Put it at
+# .github/workflows/cloud-verify.yml on a throwaway `verify/<topic>` branch of
+# mlzbest/tvbox-silicon (same tree as the PR branch plus this file), push that
+# branch, and read the run result. Delete the branch afterwards.
+# Upstream has no app-build CI (only Yingxia CLI + Feedback points), so this
+# is the narrow check: focused subtitle tests on macOS, then an unsigned iOS
+# build. It is not Scripts/verify.sh (three platforms + every test + Java
+# host tests); run that before opening the PR if a Mac is available.
+name: Cloud verify (subtitles)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['verify/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  subtitle-tests:
+    name: StyledSubtitleTests (macOS)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+      # The build scripts keep their work in ~/Library/Caches/tvbox-* and
+      # reuse it when the recipe is unchanged; cache those between runs.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/tvbox-ffmpeg
+            ~/Library/Caches/tvbox-libass
+            ~/Library/Caches/tvbox-sherpa-onnx
+          key: tvbox-native-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh') }}
+      # TVCore links all three binary targets on macOS, so the focused test
+      # still needs them built (first run, per Docs/DEVELOPMENT.md: FFmpeg
+      # ~5 min, libass ~2 min, sherpa-onnx ~10 min; network required).
+      - name: Build native libraries
+        run: |
+          Scripts/build-apple-ffmpeg.sh
+          Scripts/build-apple-libass.sh
+          Scripts/build-apple-sherpa-onnx.sh
+      - name: Focused subtitle tests
+        run: swift test --filter StyledSubtitleTests
+
+  ios-build:
+    name: TVBox-iOS build (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '19' }
+      - uses: astral-sh/setup-uv@v6
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/tvbox-ffmpeg
+            ~/Library/Caches/tvbox-libass
+            ~/Library/Caches/tvbox-sherpa-onnx
+            ~/Library/Caches/tvbox-node
+            ~/Library/Caches/tvbox-nodejs-mobile
+            build/apple-runtime
+          key: tvbox-ios-${{ hashFiles('Scripts/build-apple-*.sh', 'Scripts/build-java-host.sh', 'Scripts/build-script-host.sh', 'Scripts/build-python-host.sh', 'Scripts/package-apple-runtime.sh') }}
+      # Docs/DEVELOPMENT.md "Prepare the project", plus the embedded JVM the
+      # iOS target's post-build script embeds (build/AppleRuntime/iphoneos).
+      # First run is heavy (embedded JVM build); the cache above is what makes
+      # later runs practical. If this job times out on a cold cache, the
+      # subtitle-tests job still covers TVMedia/TVCore compilation, and the
+      # App/SubtitleOverlay.swift change is only compile-checked here.
+      - name: Prepare project
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME }}
+        run: |
+          Scripts/build-java-host.sh
+          Scripts/build-script-host.sh
+          Scripts/build-python-host.sh
+          Scripts/build-apple-ffmpeg.sh
+          Scripts/build-apple-libass.sh
+          Scripts/build-apple-sherpa-onnx.sh
+          Scripts/package-apple-runtime.sh ios
+          xcodegen generate
+      - name: Build TVBox-iOS
+        run: |
+          xcodebuild -project TVBox.xcodeproj -scheme TVBox-iOS \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/Verify-ios \
+            CODE_SIGNING_ALLOWED=NO build
