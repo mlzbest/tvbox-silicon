@@ -81,9 +81,12 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p build
+          command -v cmake >/dev/null || brew install cmake
           Scripts/build-apple-ffmpeg.sh
           Scripts/build-apple-libass.sh
-          Scripts/build-apple-sherpa-onnx.sh
+          Scripts/build-apple-sherpa-onnx.sh 2>&1 | tee build/sherpa.log || { tail -20 build/sherpa.log | while IFS= read -r line; do echo "::error::${line}"; done; exit 1; }
+          mkdir -p Vendor/SherpaOnnx
+          ln -sfn ../../build/SherpaOnnx/SherpaOnnx.xcframework Vendor/SherpaOnnx/SherpaOnnx.xcframework
           fail=0
           swift test --no-parallel --skip theLastSegmentIsMadeAfterAnAbandonedRead --skip vp9HLSPictureIsConvertedAndItsSoundPlaysFromTheSource 2>&1 | tee build/verify-tests.log || fail=1
           for entry in 'macOS|platform=macOS|mac' 'iOS|generic/platform=iOS|ios' 'tvOS|generic/platform=tvOS|tv'; do
