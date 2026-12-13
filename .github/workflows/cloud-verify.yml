@@ -81,6 +81,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p build
+          chmod +x Scripts/*.sh
           command -v cmake >/dev/null || brew install cmake
           Scripts/build-apple-ffmpeg.sh
           Scripts/build-apple-libass.sh
