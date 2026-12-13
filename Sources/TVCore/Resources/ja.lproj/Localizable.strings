@@ -1230,6 +1230,7 @@
 "Finding the live stream" = "ライブ配信を探しています";
 "Getting the file from the drive" = "ドライブからファイルを取得しています";
 "Repackaging the video for this device" = "このデバイス向けに動画を変換しています";
+"Reading the video" = "動画を読み込んでいます";
 "Preparing the cached video for this device · %lld%%" = "このデバイス用にキャッシュを準備しています · %lld%%";
 "Opening the cached video" = "保存したキャッシュを開いています";
 "Connecting to %@" = "%@ に接続しています";
@@ -1774,6 +1775,7 @@
 "Enter an address that starts with http:// or https://." = "http:// または https:// で始まるアドレスを入力してください。";
 "Subtitle Files" = "字幕ファイル";
 "Secondary Subtitles" = "第2字幕";
+"Player Engine" = "再生エンジン";
 "Add Secondary Subtitles from Address" = "アドレスから第2字幕を追加";
 "Search Secondary Subtitles" = "第2字幕を検索";
 "%@ (loading)" = "%@（読み込み中）";
@@ -1796,6 +1798,7 @@
 "It doesn't list the sites it uses." = "使うサイトが示されていません。";
 "Its settings repeat a name." = "設定の名前が重複しています。";
 "Same file" = "同じファイル";
+"TMDB match" = "TMDB一致";
 "This episode" = "この話";
 "Your language" = "あなたの言語";
 "Same release" = "同じリリース";
@@ -3042,11 +3045,6 @@
 "Trending Searches" = "人気の検索";
 "By Title" = "作品別";
 "By Source" = "ソース別";
-"Exact Titles" = "完全一致";
-"Fuzzy Match" = "あいまい一致";
-"No Exact Matches" = "完全一致なし";
-"No result is titled exactly “%@”. Aliases and titles in another language are hidden while exact titles are on." = "タイトルが「%@」と完全に一致する結果はありません。完全一致がオンの間、別名や他言語のタイトルは隠れます。";
-"Show All Results" = "すべての結果を表示";
 "View Options" = "表示オプション";
 "Leave Out Unticked" = "チェックなしを除外";
 "Only Ticked" = "チェックしたものだけ";

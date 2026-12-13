@@ -1233,6 +1233,7 @@
 "Finding the live stream" = "正在查找直播流";
 "Getting the file from the drive" = "正在从网盘获取文件";
 "Repackaging the video for this device" = "正在为此设备转封装视频";
+"Reading the video" = "正在读取视频";
 "Preparing the cached video for this device · %lld%%" = "正在为这台设备整理已缓存的视频 · %lld%%";
 "Opening the cached video" = "正在打开已缓存的视频";
 "Connecting to %@" = "正在连接 %@";
@@ -1777,6 +1778,7 @@
 "Enter an address that starts with http:// or https://." = "请输入以 http:// 或 https:// 开头的地址。";
 "Subtitle Files" = "字幕文件";
 "Secondary Subtitles" = "副字幕";
+"Player Engine" = "播放内核";
 "Add Secondary Subtitles from Address" = "从网址添加副字幕";
 "Search Secondary Subtitles" = "搜索副字幕";
 "%@ (loading)" = "%@（加载中）";
@@ -1799,6 +1801,7 @@
 "It doesn't list the sites it uses." = "它没有列出要访问的网站。";
 "Its settings repeat a name." = "它的设置项名称重复。";
 "Same file" = "同一文件";
+"TMDB match" = "TMDB 匹配";
 "This episode" = "本集";
 "Your language" = "你的语言";
 "Same release" = "同一版本";
@@ -3045,11 +3048,6 @@
 "Trending Searches" = "热门搜索";
 "By Title" = "按影片";
 "By Source" = "按来源";
-"Exact Titles" = "精确匹配";
-"Fuzzy Match" = "模糊匹配";
-"No Exact Matches" = "没有精确匹配";
-"No result is titled exactly “%@”. Aliases and titles in another language are hidden while exact titles are on." = "没有标题与“%@”完全一致的结果。开启精确匹配时，别名和其他语言的标题会被隐藏。";
-"Show All Results" = "显示全部结果";
 "View Options" = "显示选项";
 "Leave Out Unticked" = "排除未勾选的源";
 "Only Ticked" = "只搜索勾选的源";
