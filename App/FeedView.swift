@@ -1,10 +1,13 @@
 import SwiftUI
 import TVCore
 
-/// The RSS section (#6035): every feed's articles together, newest first, with a picker
-/// at the top left to narrow to one feed. Feeds are added with Add a Source, which recognises a feed or OPML
-/// address like any other subscription; the section itself appears with the first feed.
+/// The RSS page (#6035), its own section while a feed is subscribed and also opened from Sources › RSS:
+/// every feed's articles together, newest first, with a picker at the top left to narrow to one feed.
+/// Feeds are added with Add a Source, which recognises a feed or OPML address like any other
+/// subscription; Sources lists RSS from the first feed.
 struct FeedView: View {
+    /// Opens narrowed to one feed, as its row on Sources does; nil is All Feeds.
+    init(selected: URL? = nil) { _selected = State(initialValue: selected) }
     @Environment(Store.self) private var appStore
     @Environment(\.openRoute) private var openRoute
     @State private var store = FeedStore.shared
@@ -13,8 +16,6 @@ struct FeedView: View {
     /// Which feeds the chips show: all, the ones whose last refresh failed, or the ones turned off.
     @State private var feedFilter: FeedFilter = .all
     @State private var adding = false
-
-    init(initialFeed: URL? = nil) { _selected = State(initialValue: initialFeed) }
 
     enum FeedFilter: String, CaseIterable, Identifiable {
         case all, failed, off
@@ -26,20 +27,40 @@ struct FeedView: View {
             case .off: L10n.text("Off")
             }
         }
+        /// Which feeds the picker lists under this filter.
         func shows(_ feed: FeedSubscription) -> Bool {
             switch self {
             case .all: true
-            case .failed: feed.isFailed
+            case .failed: feed.needsAttention
             case .off: !feed.isEnabled
             }
         }
     }
     @State private var removing: FeedSubscription?
 
-    /// The All / Couldn't refresh / Off chips show only while some feed failed or is off; without them every feed shows,
-    /// so a filter left on Off doesn't empty the row once the last feed is turned back on.
-    private var hasFilters: Bool { store.feeds.contains { $0.isFailed || !$0.isEnabled } }
+    /// The All / Couldn't refresh / Off filter shows only while some feed needs attention or is off;
+    /// without it every feed shows, so a filter left on Off doesn't empty the list once the last feed
+    /// is turned back on.
+    private var hasFilters: Bool { store.feeds.contains { $0.needsAttention || !$0.isEnabled } }
     private var activeFilter: FeedFilter { hasFilters ? feedFilter : .all }
+
+    /// The feeds the article list, Refresh and Mark All as Read act on while no single feed is picked:
+    /// the ones that are on under All (an off feed's articles leave the list), the ones the filter
+    /// names under Couldn't refresh or Off.
+    private var scopedFeeds: [FeedSubscription] {
+        switch activeFilter {
+        case .all: store.feeds.filter(\.isEnabled)
+        case .failed, .off: store.feeds.filter(activeFilter.shows)
+        }
+    }
+    private var scopedAddresses: Set<URL> { Set(scopedFeeds.map(\.address)) }
+    private var scopedUnread: Int { scopedFeeds.reduce(0) { $0 + ($1.unread ?? 0) } }
+    /// The picker says when a filter is narrowing All Feeds, and counts only the feeds it keeps.
+    private var allFeedsTitle: String {
+        let base = activeFilter == .all ? L10n.text("All Feeds")
+            : L10n.text("All Feeds") + " · " + activeFilter.title
+        return pickerTitle(base, unread: scopedUnread)
+    }
 
     /// The chosen feed's articles, or the newest across every feed: `FeedStore` reads them for the list on screen.
     private var shown: [FeedArticle] { store.articles }
@@ -50,8 +71,8 @@ struct FeedView: View {
     var body: some View {
         Group {
             if store.feeds.isEmpty {
-                // Reachable only after the last feed is removed here: with none subscribed the
-                // section is hidden, as Manga and Novels are with no source list.
+                // Reachable only after the last feed is removed here: with none subscribed Sources
+                // has no RSS row, as it has no Manga or Novels without a source list.
                 EmptyResults(symbol: "dot.radiowaves.up.forward", title: L10n.text("No RSS Feeds Yet"),
                              message: L10n.text("Paste an RSS or Atom feed address, or an OPML list, in Add a Source."),
                              action: L10n.text("Add a Source"), actionSymbol: "plus", fills: true) { openAdd() }
@@ -80,7 +101,7 @@ struct FeedView: View {
                                         store.setRead(!article.read, article: article)
                                     } label: {
                                         Label(article.read ? L10n.text("Mark as Unread") : L10n.text("Mark as Read"),
-                                              systemImage: article.read ? "circle" : "checkmark.circle")
+                                              menuIcon: article.read ? "circle" : "checkmark.circle")
                                     }
                                 }
                                 .accessibilityIdentifier("feed.article." + article.id)
@@ -107,7 +128,7 @@ struct FeedView: View {
                         ProgressView().appControlSize(.small)
                     }
                 }
-                .disabled(isRefreshing)
+                .disabled(isRefreshing || !canRefresh)
                 .accessibilityLabel(L10n.text("Refresh"))
                 .accessibilityIdentifier("feed.refresh")
                 Button(action: openAdd) { Label(L10n.text("Add a Source"), systemImage: "plus") }
@@ -116,7 +137,8 @@ struct FeedView: View {
             }
         }
         .sheet(isPresented: $adding) { AddSourceSheet() }
-        #endif
+        // Apple TV asks in the More menu instead: this page is pushed from Sources, and a dialog on a pushed page
+        // hangs tvOS 27 (#272).
         .confirmationDialog(L10n.text("Remove “%@”", removing?.title ?? ""),
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { feed in
@@ -128,11 +150,12 @@ struct FeedView: View {
         } message: { _ in
             Text(L10n.text("Its saved articles and read state are removed too."))
         }
+        #endif
         .task { await store.refreshStale() }
         // The list is read when the section first shows it or another feed is chosen; a feed chosen before it
         // was ever fetched (an OPML import's) is fetched then.
         .task(id: selected) {
-            await store.show(selected)
+            await store.show(selected, among: scopedAddresses, excludingOff: activeFilter == .all)
             if let feed = selectedFeed, feed.updated == nil { await store.refresh(feed) }
             #if DEBUG
             // QA: `-qaFeedArticle 1` opens the first article, for the reader's screenshots.
@@ -144,6 +167,12 @@ struct FeedView: View {
         }
         .onChange(of: store.feeds) { _, feeds in
             if let selected, !feeds.contains(where: { $0.address == selected }) { self.selected = nil }
+        }
+        // The filter narrows the articles themselves, not only the picker: picking one, or a feed
+        // entering or leaving its scope, re-reads the list.
+        .task(id: selected == nil ? scopedAddresses : nil) {
+            guard selected == nil else { return }
+            await store.show(nil, among: scopedAddresses, excludingOff: activeFilter == .all)
         }
     }
 
@@ -158,7 +187,7 @@ struct FeedView: View {
                 Label(L10n.text("Refresh"), systemImage: "arrow.clockwise")
             }
             .controlButton(prominent: true)
-            .disabled(isRefreshing)
+            .disabled(isRefreshing || !canRefresh)
             RouteLink { TVAddSourcePage() } label: {
                 Label(L10n.text("Add a Source"), systemImage: "plus")
             }
@@ -172,8 +201,49 @@ struct FeedView: View {
     /// All Feeds first, then each feed with its unread count, a warning mark while its last
     /// refresh failed, and Off while turned off. While a filter is on (from More, on All Feeds)
     /// only the feeds it keeps are listed, so a failed feed is one pick away from Turn Off or
-    /// Remove. Folder sections from the OPML grouping (#6513) slot in as Menu sections here.
-    /// Feeds grouped by OPML folder, first-seen order, ungrouped last.
+    /// Remove. Feeds with an OPML folder are listed in a section per folder.
+    private var feedPicker: some View {
+        Menu {
+            Button { selected = nil } label: {
+                if selected == nil {
+                    Label(allFeedsTitle, menuIcon: "checkmark")
+                } else {
+                    Text(allFeedsTitle)
+                }
+            }
+            .accessibilityIdentifier("feed.all")
+            // Feeds imported from an OPML list sit under their folder's name (#6688), Ungrouped last.
+            ForEach(Array(feedGroups.enumerated()), id: \.offset) { _, group in
+                if let title = group.folder ?? (feedGroups.count > 1 ? L10n.text("Ungrouped") : nil) {
+                    Section(title) { ForEach(group.feeds) { feed in pickerRow(feed) } }
+                } else {
+                    ForEach(group.feeds) { feed in pickerRow(feed) }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(selectedFeed.map(pickerTitle) ?? allFeedsTitle)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down").imageScale(.small)
+            }
+        }
+        .controlButton()
+        .accessibilityIdentifier("feed.picker")
+    }
+
+    private func pickerRow(_ feed: FeedSubscription) -> some View {
+        Button { selected = feed.address } label: {
+            if selected == feed.address {
+                Label(pickerTitle(feed), menuIcon: "checkmark")
+            } else {
+                Text(pickerTitle(feed))
+            }
+        }
+        .accessibilityIdentifier("feed.picker." + feed.address.absoluteString)
+    }
+
+    /// The feeds the picker lists, grouped by their OPML folder in first-seen order, the
+    /// ungrouped last; one unlabelled group while no feed carries a folder.
     private var feedGroups: [(folder: String?, feeds: [FeedSubscription])] {
         let shown = store.feeds.filter(activeFilter.shows)
         guard shown.contains(where: { $0.folder != nil }) else { return [(nil, shown)] }
@@ -190,59 +260,29 @@ struct FeedView: View {
         return groups
     }
 
-    private var feedPicker: some View {
-        Menu {
-            Button { selected = nil } label: {
-                if selected == nil {
-                    Label(pickerTitle(L10n.text("All Feeds"), unread: store.unreadCount), systemImage: "checkmark")
-                } else {
-                    Text(pickerTitle(L10n.text("All Feeds"), unread: store.unreadCount))
-                }
-            }
-            .accessibilityIdentifier("feed.all")
-            ForEach(Array(feedGroups.enumerated()), id: \.offset) { _, group in
-                Section(group.folder ?? (feedGroups.count > 1 ? L10n.text("Ungrouped") : "")) {
-                    ForEach(group.feeds) { feed in
-                        Button { selected = feed.address } label: {
-                            if selected == feed.address {
-                                Label(pickerTitle(feed), systemImage: "checkmark")
-                            } else {
-                                Text(pickerTitle(feed))
-                            }
-                        }
-                        .accessibilityIdentifier("feed.picker." + feed.address.absoluteString)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(selectedFeed.map(pickerTitle) ?? pickerTitle(L10n.text("All Feeds"), unread: store.unreadCount))
-                    .lineLimit(1)
-                Image(systemName: "chevron.down").imageScale(.small)
-            }
-        }
-        .controlButton()
-        .accessibilityIdentifier("feed.picker")
-    }
-
     private func pickerTitle(_ title: String, unread: Int) -> String {
         unread > 0 ? "\(title) · \(unread)" : title
     }
 
     private func pickerTitle(_ feed: FeedSubscription) -> String {
         var title = pickerTitle(feed.title, unread: feed.unread ?? 0)
-        if feed.isFailed { title += " ⚠" }
+        if feed.needsAttention { title += " ⚠" }
         if !feed.isEnabled { title += " · " + L10n.text("Off") }
         return title
     }
 
-    /// Refresh acts on what is picked: every feed on All Feeds, the one feed otherwise.
+    /// Refresh acts on what is picked: the filtered feeds on All Feeds, the one feed otherwise.
     private var isRefreshing: Bool {
         if let feed = selectedFeed { store.refreshing.contains(feed.address) } else { !store.refreshing.isEmpty }
     }
+    /// Nothing to refresh while the Off filter is on: off feeds stay off until turned back on. A picked
+    /// feed still refreshes by hand, off or not, as it did before.
+    private var canRefresh: Bool {
+        selectedFeed != nil || scopedFeeds.contains(where: \.isEnabled)
+    }
 
     private func refreshSelected() async {
-        if let feed = selectedFeed { await store.refresh(feed) } else { await store.refreshAll() }
+        if let feed = selectedFeed { await store.refresh(feed) } else { await store.refreshAll(in: scopedFeeds) }
     }
 
     /// The picked feed's actions; on All Feeds, Mark All as Read and the All / Couldn't refresh /
@@ -251,27 +291,44 @@ struct FeedView: View {
         Menu {
             if let feed = selectedFeed {
                 Button { store.markAllRead(in: feed.address) } label: {
-                    Label(L10n.text("Mark All as Read"), systemImage: "checkmark.circle")
+                    Label(L10n.text("Mark All as Read"), menuIcon: "checkmark.circle")
                 }
                 .disabled((feed.unread ?? 0) == 0)
                 Button { store.setEnabled(feed, !feed.isEnabled) } label: {
                     Label(L10n.text(feed.isEnabled ? "Turn Off" : "Turn On"),
                           systemImage: feed.isEnabled ? "pause.circle" : "play.circle")
                 }
+                #if os(tvOS)
+                // Asked again in a menu, not a dialog (see `body`).
+                Menu {
+                    Section(L10n.text("Its saved articles and read state are removed too.")) {
+                        Button(role: .destructive) {
+                            if selected == feed.address { selected = nil }
+                            store.remove(feed)
+                        } label: {
+                            Label(L10n.text("Remove Feed"), menuIcon: "trash")
+                        }
+                        Button(L10n.text("Cancel"), role: .cancel) {}
+                    }
+                } label: {
+                    Label(L10n.text("Remove Feed"), menuIcon: "trash")
+                }
+                #else
                 Button(role: .destructive) { removing = feed } label: {
-                    Label(L10n.text("Remove Feed"), systemImage: "trash")
+                    Label(L10n.text("Remove Feed"), menuIcon: "trash")
                 }
+                #endif
             } else {
-                Button { store.markAllRead(in: nil) } label: {
-                    Label(L10n.text("Mark All as Read"), systemImage: "checkmark.circle")
+                Button { store.markAllRead(in: nil, among: scopedAddresses) } label: {
+                    Label(L10n.text("Mark All as Read"), menuIcon: "checkmark.circle")
                 }
-                .disabled(store.unreadCount == 0)
+                .disabled(scopedUnread == 0)
                 if hasFilters {
                     Section {
                         ForEach(FeedFilter.allCases) { kind in
                             Button { feedFilter = kind } label: {
                                 if feedFilter == kind {
-                                    Label(kind.title, systemImage: "checkmark")
+                                    Label(kind.title, menuIcon: "checkmark")
                                 } else {
                                     Text(kind.title)
                                 }

@@ -32,10 +32,10 @@ struct PhoneTabs: Equatable {
     static func slots(horizontal: UserInterfaceSizeClass?, vertical: UserInterfaceSizeClass?) -> Int {
         horizontal == .regular && vertical == .regular ? wideBarSlots : barSlots
     }
-    static let standard = PhoneTabs(bar: [.home, .discover, .live, .search], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings, .rss])
+    static let standard = PhoneTabs(bar: [.home, .discover, .live, .search], more: [.music, .manga, .novels, .rss, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])
     /// The iPad sidebar's order until the viewer arranges it. Messages is left out: only the phone lists it.
-    /// RSS (#6035) comes after the sections there were before it, and shows only once a feed is added.
-    static let sidebarStandard: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .search, .sites, .files, .history, .favorites, .downloads, .incognito, .settings, .rss]
+    /// RSS (#6035) sits with Manga and Novels, and like them shows only with something subscribed.
+    static let sidebarStandard: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .rss, .search, .sites, .files, .history, .favorites, .downloads, .incognito, .settings]
     var bar: [AppSection]
     var more: [AppSection]
     /// The editor saved a bar with fewer sections than its screen had places for, so it keeps that many (#3488):
@@ -315,7 +315,6 @@ struct MoreView: View {
             // The Offline Cache page counts videos, songs and comic chapters together. The More tile used to
             // show only videos, so a cache holding just one downloaded song read as 0 (#6195).
             DownloadLibrary.shared.items.count + MusicDownloadLibrary.shared.items.count + Self.cachedComics
-        case .rss: FeedStore.shared.unreadCount > 0 ? FeedStore.shared.unreadCount : nil
         default: nil
         }
     }
