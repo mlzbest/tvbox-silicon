@@ -212,7 +212,7 @@ import TVCore
         if let document {
             showStyled(document, at: lastAdvanced)
         } else if let secondaryTrack, secondaryTrackID != nil {
-            makeSecondaryStyled(secondaryTrack)
+            styled.show(translator == nil ? secondaryTrack.make?() : nil, track: secondaryTrack.name)
         }
         lines = []
         clockChanged()
@@ -248,7 +248,7 @@ import TVCore
         let position: Int
         var id: String { "\(position):\(name)" }
         var title: String
-        fileprivate let make: (@Sendable () -> (any StyledSubtitleSource)?)?
+        fileprivate let make: (() -> (any StyledSubtitleSource)?)?
         fileprivate let texts: ((Int64) -> [String])?
         /// The cues between two times, which the assistant translates ahead of the playhead.
         fileprivate var window: ((Int64, Int64) -> [SubtitleDocument.Cue])?
@@ -280,25 +280,9 @@ import TVCore
         self.timing = timing
         updateTranslator()
         // Translated, an ASS track shows as plain lines: libass would draw the words as they were.
-        makeSecondaryStyled(track)
+        styled.show(translator == nil ? track.make?() : nil, track: track.name)
         clockChanged()
         if let time { advance(to: time) }
-    }
-
-    /// A secondary track's styled renderer, made off the main thread: making an ASS one scans the system's fonts
-    /// (#5086 item 13). Its plain lines show until it is ready; a choice that moved on meanwhile drops it.
-    private func makeSecondaryStyled(_ track: SecondaryTrack) {
-        styled.show(nil, track: track.name)
-        guard translator == nil, let make = track.make else { return }
-        let id = track.id, name = track.name
-        Task { [weak self] in
-            let renderer = await Task.detached(priority: .userInitiated) { make() }.value
-            guard let self, self.document == nil, self.translator == nil,
-                  self.secondaryTrackID == id, self.secondaryTrack?.id == id else { return }
-            self.styled.show(renderer, track: name)
-            self.clockChanged()
-            if let lastAdvanced = self.lastAdvanced { self.advance(to: lastAdvanced) }
-        }
     }
 
     /// An ASS/SSA file is drawn by libass when it starts here; otherwise (or for any other format) as plain lines.
@@ -337,25 +321,7 @@ import TVCore
             let option = item.currentMediaSelection.selectedMediaOption(in: group)
             let track = option.flatMap { Self.track(tracks, for: $0, in: group) }
             guard track?.name != self.styled.trackName else { return }
-            guard let track else {
-                self.styled.show(nil)
-                self.clockChanged()
-                self.advance(to: self.lastAdvanced ?? item.currentTime().seconds)
-                return
-            }
-            // Made off the main thread: an ASS renderer's font scan no longer waits for its first frame, and
-            // must not land on the main thread either (#5086 item 13). The old track goes now, so its lines
-            // don't show under the new choice; plain lines fill in until the renderer is ready.
-            self.styled.show(nil)
-            self.clockChanged()
-            let make = track.make
-            let renderer = await Task.detached(priority: .userInitiated) { make() }.value
-            // The choice may have moved on while it was made: another item, a file, or another track.
-            guard self.item === item, self.document == nil else { return }
-            let now = item.currentMediaSelection.selectedMediaOption(in: group)
-                .flatMap { Self.track(tracks, for: $0, in: group) }
-            guard now?.name == track.name, self.styled.trackName != track.name else { return }
-            if let renderer {
+            if let track, let renderer = track.make() {
                 self.styled.show(renderer, track: track.name)
                 self.lines = []
                 self.schedule.reset()
@@ -373,7 +339,7 @@ import TVCore
         let name: String
         let position: Int
         let detail: String
-        let make: @Sendable () -> (any StyledSubtitleSource)?
+        let make: () -> (any StyledSubtitleSource)?
     }
 
     private static func styledTracks(_ url: URL) -> [StyledTrack] {
@@ -674,7 +640,18 @@ struct EmbeddedSubtitlePicker: View {
     let session: PlaybackSession
 
     var body: some View {
-        if let group = session.mediaTracks.legible, !group.options.isEmpty {
+        if let mpv = session.mpv, !mpv.subtitleTracks.isEmpty {
+            // The mpv engine's own tracks (`MPVPlayback`); it draws them itself.
+            let tracks = mpv.subtitleTracks, names = MPVTrack.names(tracks)
+            Picker(L10n.text("Subtitles"), selection: Binding(
+                get: { session.externalSubtitles.selected == nil ? mpv.selectedSubtitle : nil },
+                set: { session.chooseMPVSubtitle($0) }
+            )) {
+                Text(L10n.text("Off")).tag(Int?.none)
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in Text(names[index]).tag(Optional(track.id)) }
+            }
+            .pickerStyle(.inline)
+        } else if let group = session.mediaTracks.legible, !group.options.isEmpty {
             Picker(L10n.text("Subtitles"), selection: Binding(
                 get: { session.externalSubtitles.selected == nil ? session.mediaTracks.selected(in: group) : nil },
                 set: { session.chooseSubtitle($0, in: group.group) }

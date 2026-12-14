@@ -1,4 +1,3 @@
-// Verify branch: subscription Note field omitted (absent from verify base). Re-run #44: run #43 jobs not acquired by hosted runner (infra), iOS compile passed.
 import SwiftUI
 import TVCore
 import UniformTypeIdentifiers
@@ -328,12 +327,10 @@ enum SubscriptionExtra: Identifiable, Hashable {
     case novel(URL)
     case lxSource(LXSource)
     case livePlugin(LivePlugins.Installed)
-    case feed(URL)
 
     @MainActor static func all(_ store: Store) -> [SubscriptionExtra] {
         MangaStore.shared.repositories.map(SubscriptionExtra.manga) + NovelStore.shared.lists.map { .novel($0.address) }
             + store.lxSources.map(SubscriptionExtra.lxSource) + store.livePlugins.map(SubscriptionExtra.livePlugin)
-            + FeedLibrary.shared.subscriptions.map { SubscriptionExtra.feed($0.address) }
     }
 
     /// Removes the subscriptions (by address) and the other entries (by `id`) among `keys`.
@@ -349,7 +346,6 @@ enum SubscriptionExtra: Identifiable, Hashable {
         case .novel(let url): "novel " + url.absoluteString
         case .lxSource(let source): "lx " + source.id
         case .livePlugin(let plugin): "plugin " + plugin.pluginId
-        case .feed(let url): "feed " + url.absoluteString
         }
     }
     @MainActor var title: String {
@@ -358,7 +354,6 @@ enum SubscriptionExtra: Identifiable, Hashable {
         case .novel(let url): NovelStore.shared.title(of: url)
         case .lxSource(let source): source.info.name
         case .livePlugin(let plugin): plugin.name
-        case .feed(let url): FeedLibrary.shared.subscription(url)?.title ?? url.host() ?? url.absoluteString
         }
     }
     /// What it feeds, as a subscription's row shows its count, or Off.
@@ -368,10 +363,6 @@ enum SubscriptionExtra: Identifiable, Hashable {
         case .novel: L10n.text("Novels")
         case .lxSource(let source): source.enabled ? L10n.text("Music") : L10n.text("Off")
         case .livePlugin: L10n.text("Live Plugins")
-        case .feed(let url):
-            if let feed = FeedLibrary.shared.subscription(url), !feed.isEnabled { L10n.text("Off") }
-            else if FeedLibrary.shared.subscription(url)?.isFailed == true { L10n.text("Couldn't refresh") }
-            else { L10n.text("RSS") }
         }
     }
     /// The value in its kind's section, where the kind goes without saying (#1261): a book list's size, or Off.
@@ -380,10 +371,6 @@ enum SubscriptionExtra: Identifiable, Hashable {
         case .novel(let url): NovelStore.shared.lists.first { $0.address == url }.map { L10n.text("%lld sources", $0.count) }
         case .lxSource(let source): source.enabled ? nil : L10n.text("Off")
         case .manga, .livePlugin: nil
-        case .feed(let url):
-            if let feed = FeedLibrary.shared.subscription(url), !feed.isEnabled { L10n.text("Off") }
-            else if FeedLibrary.shared.subscription(url)?.isFailed == true { L10n.text("Couldn't refresh") }
-            else { nil }
         }
     }
     var symbol: String {
@@ -392,7 +379,6 @@ enum SubscriptionExtra: Identifiable, Hashable {
         case .novel: "text.book.closed.fill"
         case .lxSource: "music.note"
         case .livePlugin: "puzzlepiece.extension.fill"
-        case .feed: "dot.radiowaves.up.forward"
         }
     }
     var tint: Color {
@@ -401,7 +387,6 @@ enum SubscriptionExtra: Identifiable, Hashable {
         case .novel: .green
         case .lxSource(let source): source.enabled ? .pink : .gray
         case .livePlugin: .purple
-        case .feed(let url): FeedLibrary.shared.subscription(url)?.isEnabled == false ? .gray : .orange
         }
     }
     var lxSource: LXSource? {
@@ -410,13 +395,7 @@ enum SubscriptionExtra: Identifiable, Hashable {
         default: nil
         }
     }
-    var feed: FeedSubscription? {
-        switch self {
-        case .feed(let url): FeedLibrary.shared.subscription(url)
-        default: nil
-        }
-    }
-    var isOff: Bool { lxSource.map { !$0.enabled } ?? feed.map { !$0.isEnabled } ?? false }
+    var isOff: Bool { lxSource.map { !$0.enabled } ?? false }
 
     @MainActor @ViewBuilder var page: some View {
         switch self {
@@ -424,7 +403,6 @@ enum SubscriptionExtra: Identifiable, Hashable {
         case .novel(let url): NovelListView(url: url)
         case .lxSource(let source): LXSourcePage(source: source)
         case .livePlugin(let plugin): LivePluginPage(plugin: plugin)
-        case .feed(let url): FeedView(initialFeed: url)
         }
     }
 
@@ -434,7 +412,6 @@ enum SubscriptionExtra: Identifiable, Hashable {
         case .novel(let url): NovelStore.shared.removeList(url)
         case .lxSource(let source): LXSourceLibrary.shared.remove(source.id)
         case .livePlugin(let plugin): LivePlugins.shared.uninstall(plugin.pluginId)
-        case .feed(let url): FeedLibrary.shared.remove(url)
         }
     }
 }
@@ -572,6 +549,15 @@ private enum FormMetrics {
 /// Settings rows use. A symbol missing here keeps the SF Symbol. Made from build/sm/kubai/settings-map.py.
 enum KubaiSymbols {
     static let settings: [String: String] = [
+        // Rows that came in after the table was made (Start Muted, Play Series Automatically, Show Source Text, Note, music source pages).
+        "speaker.slash.fill": "k-volume-off-orange",
+        "play.rectangle.on.rectangle.fill": "k-skip-forward-red",
+        "character.textbox": "k-file-code-blue",
+        "note.text": "k-sticky-note-gray",
+        "doc.fill": "k-file-plus-orange",
+        "music.note.list": "k-music-pink",
+        "power": "k-power-green",
+        "checklist": "k-list-checks-purple",
         "123.rectangle.fill": "k-hash-indigo",
         "4k.tv.fill": "k-tv-star-orange",
         "airplane": "k-plane-amber",
@@ -2383,6 +2369,8 @@ private extension FormSettingsView {
             keywords: ["double", "tap", "skip", "seek", "full screen", "双击", "跳过", "快进", "全屏"])
         add(.playbackRow("brightness"), title: L10n.text("Brightness and Volume"), section: secPlayback,
             keywords: ["brightness", "volume", "亮度", "音量"])
+        add(.playbackRow("startMuted"), title: L10n.text("Start Muted"), section: secPlayback,
+            keywords: ["mute", "muted", "silent", "sound", "volume", "静音", "无声", "声音", "音量"])
         add(.playbackRow("controlsStyle"), title: L10n.text("Controls Style"), section: secPlayback,
             subtitle: L10n.text("Classic draws the player's buttons without Liquid Glass."),
             keywords: ["controls", "style", "glass", "liquid glass", "classic", "theme", "控件", "样式", "玻璃", "液态玻璃", "经典", "主题"])
@@ -2661,6 +2649,7 @@ struct PlaybackSettingsView: View {
     @StoredSetting(PlayerControlsStyle.key) private var controlsStyle = PlayerControlsStyle.glass.rawValue
     @StoredSetting(PictureDoubleTap.key) private var doubleTap = PictureDoubleTap.standard()
     @StoredSetting(BackgroundSound.key) private var playsSoundInBackground = false
+    @StoredSetting(PlayerStartMuted.key) private var startsMuted = false
     @StoredSetting(PlayerButtons.airPlayKey) private var showsAirPlayButton = true
     @StoredSetting(PlayerButtons.pictureSizeKey) private var showsPictureSizeButton = true
     @StoredSetting(PlayerButtons.danmakuKey) private var showsDanmakuButton = true
@@ -3001,6 +2990,16 @@ struct PlaybackSettingsView: View {
                         .settingsAnchor(.playbackRow("translationEngine"))
                 }
             }
+            // Start Muted (#6137): a video that begins with its sound off, for an office or a clip left playing.
+            SettingsGroup(title: L10n.text("Sound")) {
+                // Through @StoredSetting: a Binding over UserDefaults alone isn't observed, so the switch did not move.
+                Toggle(isOn: $startsMuted) {
+                    FormLabel(symbol: "speaker.slash.fill", tint: .orange, title: L10n.text("Start Muted"))
+                }
+                .settingsSwitch()
+                .accessibilityIdentifier("settings.startMuted")
+                .settingsAnchor(.playbackRow("startMuted"))
+            }
             if store.extrasUnlocked {
                 SettingsGroup(title: L10n.text("Danmaku"), footer: SettingsNote.danmaku) {
                     Toggle(isOn: $showsDanmaku) {
@@ -3311,9 +3310,12 @@ struct RatingSitesView: View {
 }
 #endif
 
-/// What Add from File offers: a subscription, an M3U / TXT live playlist, or one spider script.
+/// What Add from File offers: a subscription, an M3U / TXT live playlist, or one spider script. A private script
+/// (.yxjs / .yxpy) is named by extension as well: its type is declared in project.yml (#6840), and naming it here
+/// keeps a downloaded one selectable instead of greyed out as unknown data.
 enum SubscriptionFile {
     static let types: [UTType] = [.json, .pythonScript, .javaScript, .m3uPlaylist, .plainText, .data]
+        + ["yxjs", "yxpy"].compactMap { UTType(filenameExtension: $0) }
 }
 
 #if !os(tvOS)
@@ -3405,6 +3407,17 @@ struct SubscriptionDetailView: View {
                 } label: {
                     FormLabel(symbol: "character.cursor.ibeam", tint: .gray, title: L10n.text("Name"))
                 }
+                LabeledContent {
+                    TextField(L10n.text("Note"), text: Binding(
+                        get: { current.note },
+                        set: { store.noteSubscription(current, to: $0) }),
+                        prompt: Text(L10n.text("Main, backup, shared by a friend")))
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .autocorrectionDisabled()
+                } label: {
+                    FormLabel(symbol: "note.text", tint: .gray, title: L10n.text("Note"))
+                }
                 if ImportedFiles.isImported(current.address) {
                     LabeledContent {
                         Text(current.address).lineLimit(2).truncationMode(.middle).textSelection(.enabled).foregroundStyle(.secondary)
@@ -3459,6 +3472,19 @@ struct SubscriptionDetailView: View {
                 else if let changeNotice { Text(changeNotice).foregroundStyle(.green) }
                 else if let failure { Text(L10n.text("Couldn't refresh: %@", failure)) }
                 else if let copy { Text(L10n.text("Sources: %lld · Live playlists: %lld", copy.sites.count, copy.lives.count)) }
+            }
+            // A live subscription's playlists open their channels from here (#6580): after subscribing, watching meant
+            // a trip to the Live tab, which is not even on the tab bar when the viewer hid it.
+            if let lives = copy?.lives, !lives.isEmpty {
+                Section {
+                    ForEach(lives) { source in
+                        SettingsLinkRow(symbol: "dot.radiowaves.left.and.right", tint: .red, title: source.name) {
+                            ChannelListView(source: source)
+                        }
+                    }
+                } header: {
+                    Text(L10n.text("Live Playlists"))
+                }
             }
             Section {
                 // Reload this list alone, keeping the others' copies (#2198).
@@ -3842,14 +3868,14 @@ struct DiagnosticsView: View {
                 Image(systemName: "arrow.clockwise").frame(width: 16, height: 16)
             }.controlButton().accessibilityLabel(L10n.text("Refresh Logs")).help(L10n.text("Refresh Logs"))
             Menu {
-                Button { export() } label: { Label(L10n.text("Export Logs"), systemImage: "square.and.arrow.up") }.disabled(exporting)
+                Button { export() } label: { Label(L10n.text("Export Logs"), menuIcon: "square.and.arrow.up") }.disabled(exporting)
                 #if os(macOS)
                 Button { NSWorkspace.shared.open(Diagnostics.shared.directory) } label: {
-                    Label(L10n.text("Open Log Folder"), systemImage: "folder")
+                    Label(L10n.text("Open Log Folder"), menuIcon: "folder")
                 }
                 #endif
                 #if !os(tvOS)
-                if let exportURL { ShareLink(item: exportURL) { Label(L10n.text("Share Logs"), systemImage: "square.and.arrow.up") } }
+                if let exportURL { ShareLink(item: exportURL) { Label(L10n.text("Share Logs"), menuIcon: "square.and.arrow.up") } }
                 #endif
             } label: {
                 Label(L10n.text(exporting ? "Exporting Logs…" : "Log Files"), systemImage: "doc.text")
@@ -4576,6 +4602,7 @@ struct TVSubscriptionPage: View {
                                  isOn: Binding(get: { current.enabled }, set: { on in Task { await store.setSubscription(current, enabled: on) } }))
                     .disabled(store.importing)
                 TVSettingsField(title: L10n.text("Name"), text: Binding(get: { current.name }, set: { store.renameSubscription(current, to: $0) }))
+                TVSettingsField(title: L10n.text("Note"), text: Binding(get: { current.note }, set: { store.noteSubscription(current, to: $0) }), prose: true)
                 if !ImportedFiles.isImported(current.address) {
                     // A mirror, or where the subscription moved (#982). The field hands over the text once, when its alert closes.
                     TVSettingsField(title: L10n.text("Subscription URL"), text: Binding(get: { current.address }, set: { typed in
@@ -4590,6 +4617,14 @@ struct TVSubscriptionPage: View {
                 // Reload this list alone, keeping the others' copies (#2198).
                 TVSettingsAction(title: L10n.text("Refresh"), busy: store.importing) { Task { await store.refreshSubscription(current) } }
                     .disabled(store.importing || !current.enabled)
+            }
+            // A live subscription's playlists open their channels from here too (#6580).
+            if let lives = copy?.lives, !lives.isEmpty {
+                TVSettingsSection(title: L10n.text("Live Playlists")) {
+                    ForEach(lives) { source in
+                        TVSettingsLink(title: source.name) { ChannelListView(source: source) }
+                    }
+                }
             }
             // Apple TV has no Arrange Subscriptions (drag) and no source chips, so the order is set here (#1184).
             if store.subscriptions.count > 1 {
@@ -5100,14 +5135,14 @@ struct ProfilesView: View {
                 ForEach(profiles.all) { profile in
                     row(profile)
                         .contextMenu {
-                            Button { name = profile.name; renaming = profile } label: { Label(L10n.text("Rename Profile"), systemImage: "pencil") }
+                            Button { name = profile.name; renaming = profile } label: { Label(L10n.text("Rename Profile"), menuIcon: "pencil") }
                             if lock.settings.isLocked(profile) {
                                 Button { Task { await setLocked(false, profile) } } label: { Label(L10n.text("Remove Profile Lock"), systemImage: "lock.open") }
                             } else {
                                 Button { Task { await setLocked(true, profile) } } label: { Label(L10n.text("Lock This Profile"), systemImage: "lock") }
                             }
                             if !profile.isMain {
-                                Button(role: .destructive) { Task { await askToRemove(profile) } } label: { Label(L10n.text("Delete Profile"), systemImage: "trash") }
+                                Button(role: .destructive) { Task { await askToRemove(profile) } } label: { Label(L10n.text("Delete Profile"), menuIcon: "trash") }
                                     .disabled(profile.id == store.profile.id)
                             }
                         }
