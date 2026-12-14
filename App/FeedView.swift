@@ -173,6 +173,23 @@ struct FeedView: View {
     /// refresh failed, and Off while turned off. While a filter is on (from More, on All Feeds)
     /// only the feeds it keeps are listed, so a failed feed is one pick away from Turn Off or
     /// Remove. Folder sections from the OPML grouping (#6513) slot in as Menu sections here.
+    /// Feeds grouped by OPML folder, first-seen order, ungrouped last.
+    private var feedGroups: [(folder: String?, feeds: [FeedSubscription])] {
+        let shown = store.feeds.filter(activeFilter.shows)
+        guard shown.contains(where: { $0.folder != nil }) else { return [(nil, shown)] }
+        var order: [String] = []
+        var grouped: [String: [FeedSubscription]] = [:]
+        var ungrouped: [FeedSubscription] = []
+        for feed in shown {
+            guard let folder = feed.folder else { ungrouped.append(feed); continue }
+            if grouped[folder] == nil { order.append(folder) }
+            grouped[folder, default: []].append(feed)
+        }
+        var groups = order.map { (folder: String?.some($0), feeds: grouped[$0] ?? []) }
+        if !ungrouped.isEmpty { groups.append((nil, ungrouped)) }
+        return groups
+    }
+
     private var feedPicker: some View {
         Menu {
             Button { selected = nil } label: {
@@ -183,15 +200,19 @@ struct FeedView: View {
                 }
             }
             .accessibilityIdentifier("feed.all")
-            ForEach(store.feeds.filter(activeFilter.shows)) { feed in
-                Button { selected = feed.address } label: {
-                    if selected == feed.address {
-                        Label(pickerTitle(feed), systemImage: "checkmark")
-                    } else {
-                        Text(pickerTitle(feed))
+            ForEach(Array(feedGroups.enumerated()), id: \.offset) { _, group in
+                Section(group.folder ?? (feedGroups.count > 1 ? L10n.text("Ungrouped") : "")) {
+                    ForEach(group.feeds) { feed in
+                        Button { selected = feed.address } label: {
+                            if selected == feed.address {
+                                Label(pickerTitle(feed), systemImage: "checkmark")
+                            } else {
+                                Text(pickerTitle(feed))
+                            }
+                        }
+                        .accessibilityIdentifier("feed.picker." + feed.address.absoluteString)
                     }
                 }
-                .accessibilityIdentifier("feed.picker." + feed.address.absoluteString)
             }
         } label: {
             HStack(spacing: 6) {
@@ -325,4 +346,3 @@ private struct ArticleRow: View {
         return parts.joined(separator: " · ")
     }
 }
-// verify re-run: flaky Remux/CloudStreams tests
