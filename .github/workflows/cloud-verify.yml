@@ -80,6 +80,7 @@ jobs:
       - name: swift test
         run: |
           set -o pipefail
+          rm -rf .build
           mkdir -p build
           # Serial test execution: parallel runs hung/timed out (runs #34/#35,
           # 2026-12-13), so --no-parallel stays. Two skipped tests are the
