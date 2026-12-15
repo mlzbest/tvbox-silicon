@@ -65,6 +65,10 @@ jobs:
             cp Runtime/AppleRuntime/runtime-version "build/AppleRuntime/$platform/runtime-version"
           done
           Scripts/sync-apple-javahost.sh iphoneos appletvos macosx
+      - name: Install Metal toolchain
+        run: |
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun -f metal
       - name: swift test
         run: |
           set -o pipefail
