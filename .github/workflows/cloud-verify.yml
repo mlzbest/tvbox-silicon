@@ -34,7 +34,8 @@ jobs:
             ~/Library/Caches/tvbox-ffmpeg
             ~/Library/Caches/tvbox-libass
             ~/Library/Caches/tvbox-sherpa-onnx
-          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh') }}
+            ~/Library/Caches/tvbox-mpv
+          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh', 'Scripts/build-apple-mpv.sh') }}
           restore-keys: apple-media-
       # SPM build products: incremental swift test across runs.
       - uses: actions/cache/restore@v4
@@ -53,6 +54,9 @@ jobs:
           Scripts/build-apple-sherpa-onnx.sh 2>&1 | tee build-sherpa.log || { tail -20 build-sherpa.log | while IFS= read -r line; do echo "::error::${line}"; done; exit 1; }
           mkdir -p Vendor/SherpaOnnx
           ln -sfn ../../build/SherpaOnnx/SherpaOnnx.xcframework Vendor/SherpaOnnx/SherpaOnnx.xcframework
+          Scripts/build-apple-mpv.sh 2>&1 | tee build-mpv.log || { tail -20 build-mpv.log | while IFS= read -r line; do echo "::error::${line}"; done; exit 1; }
+          mkdir -p Vendor/MPV
+          ln -sfn ../../build/MPV/MPV.xcframework Vendor/MPV/MPV.xcframework
           Scripts/build-java-host.sh
           for platform in iphoneos appletvos macosx; do
             mkdir -p "build/AppleRuntime/$platform/include" "build/AppleRuntime/$platform/lib" "build/AppleRuntime/$platform/Resources/JavaHost/lib" "build/AppleRuntime/$platform/Resources/lib"
@@ -84,7 +88,8 @@ jobs:
             ~/Library/Caches/tvbox-ffmpeg
             ~/Library/Caches/tvbox-libass
             ~/Library/Caches/tvbox-sherpa-onnx
-          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh') }}
+            ~/Library/Caches/tvbox-mpv
+          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh', 'Scripts/build-apple-mpv.sh') }}
       - name: Save SPM cache
         if: always()
         uses: actions/cache/save@v4
@@ -127,7 +132,8 @@ jobs:
             ~/Library/Caches/tvbox-ffmpeg
             ~/Library/Caches/tvbox-libass
             ~/Library/Caches/tvbox-sherpa-onnx
-          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh') }}
+            ~/Library/Caches/tvbox-mpv
+          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh', 'Scripts/build-apple-mpv.sh') }}
           restore-keys: apple-media-
       # DerivedData per platform: incremental xcodebuild across runs.
       - uses: actions/cache/restore@v4
@@ -146,6 +152,9 @@ jobs:
           Scripts/build-apple-sherpa-onnx.sh 2>&1 | tee build-sherpa.log || { tail -20 build-sherpa.log | while IFS= read -r line; do echo "::error::${line}"; done; exit 1; }
           mkdir -p Vendor/SherpaOnnx
           ln -sfn ../../build/SherpaOnnx/SherpaOnnx.xcframework Vendor/SherpaOnnx/SherpaOnnx.xcframework
+          Scripts/build-apple-mpv.sh 2>&1 | tee build-mpv.log || { tail -20 build-mpv.log | while IFS= read -r line; do echo "::error::${line}"; done; exit 1; }
+          mkdir -p Vendor/MPV
+          ln -sfn ../../build/MPV/MPV.xcframework Vendor/MPV/MPV.xcframework
           Scripts/build-java-host.sh
           for platform in iphoneos appletvos macosx; do
             mkdir -p "build/AppleRuntime/$platform/include" "build/AppleRuntime/$platform/lib" "build/AppleRuntime/$platform/Resources/JavaHost/lib" "build/AppleRuntime/$platform/Resources/lib"
