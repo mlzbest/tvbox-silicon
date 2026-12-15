@@ -67,8 +67,16 @@ jobs:
           Scripts/sync-apple-javahost.sh iphoneos appletvos macosx
       - name: Install Metal toolchain
         run: |
-          xcodebuild -downloadComponent MetalToolchain
-          xcrun -f metal
+                  xcodebuild -showComponent MetalToolchain || true
+                  METAL="$(xcrun -f metal || true)"
+                  echo "metal resolves to: ${METAL}"
+                  if [ -z "${METAL}" ] || [ ! -x "${METAL}" ]; then
+                    xcodebuild -downloadComponent MetalToolchain -exportPath /tmp/MetalExport
+                    ls /tmp/MetalExport
+                    xcodebuild -importComponent MetalToolchain -importPath /tmp/MetalExport/*.exportedBundle
+                  fi
+                  xcrun -f metal
+                  "$(xcrun -f metal)" --version
       - name: swift test
         run: |
           set -o pipefail
