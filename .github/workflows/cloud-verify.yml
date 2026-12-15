@@ -3,7 +3,7 @@
 # Optimized 2026-12-13: test + three platform compiles run as parallel jobs
 # (was one serial job, 55-65 min). Same checks, same two skips, same stub
 # AppleRuntime; no IPA was ever packaged here.
-name: Cloud Verify (RSS)
+name: Cloud Verify (Hide Duplicates)
 
 on:
   push:
