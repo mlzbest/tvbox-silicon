@@ -95,15 +95,7 @@ struct SitesView: View {
     /// plugin, and only the address in `ext` tells them apart, so hiding repeats kept one of the four (#5992).
     private var duplicateSources: [Site] {
         guard let config = store.subscription else { return [] }
-        var seen = Set<String>()
-        var later: [Site] = []
-        for group in store.sourceGroups(includeHidden: false) {
-            for site in group.sites {
-                guard let key = site.duplicateKey(origin: site.origin(or: config.origin)) else { continue }
-                if seen.contains(key) { later.append(site) } else { seen.insert(key) }
-            }
-        }
-        return later
+        return HiddenSources.duplicateCopies(in: store.sourceGroups(includeHidden: false), origin: config.origin)
     }
 
     private func hideDuplicates() {
