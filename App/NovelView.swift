@@ -269,7 +269,7 @@ struct NovelExploreBrowse: View {
             // GlassKit's glassOrFill isn't built for tvOS; the field keeps the flat fill there.
             .background(Color.primary.opacity(0.06), in: Capsule())
             #else
-            .frame(width: searchFocused || !query.isEmpty ? 240 : 76, height: SourceStrip.controlSize)
+            .frame(width: searchFocused || !query.isEmpty ? 240 : 96, height: SourceStrip.controlSize)
             .glassOrFill(.regular, Color.primary.opacity(0.06), in: Capsule())
             #endif
             .contentShape(Capsule())
