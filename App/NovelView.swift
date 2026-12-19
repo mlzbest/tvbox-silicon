@@ -56,10 +56,11 @@ struct NovelView: View {
         }
         .background { Backdrop() }
         .tabTitle(L10n.text("Novels"))
+        .onAppear { store.checkShelf() }
         #if !os(tvOS)
         .toolbar {
             ToolbarItemGroup {
-                Button { showingSettings = true } label: { MenuIcon.image("gearshape") }
+                Button { showingSettings = true } label: { MenuIcon.image("gearshape").foregroundStyle(.primary) }
                     .accessibilityLabel(L10n.text("Settings"))
                     .accessibilityIdentifier("novel.settings")
                 Button { importing = true } label: { Image(systemName: "square.and.arrow.down") }
@@ -73,7 +74,7 @@ struct NovelView: View {
             }
         }
         .sheet(isPresented: $showingSettings) { NovelReaderSettingsSheet() }
-        .fileImporter(isPresented: $importing, allowedContentTypes: NovelImportTypes.all, allowsMultipleSelection: true) { result in
+        .copyingFileImporter(isPresented: $importing, allowedContentTypes: NovelImportTypes.all, allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
                 Task { await runImport(urls) }
@@ -242,7 +243,7 @@ struct NovelExploreBrowse: View {
     @ViewBuilder private var searchField: some View {
         if source.searchable {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).allowsHitTesting(false)
                 TextField(L10n.text("Search"), text: $query)
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
@@ -265,10 +266,14 @@ struct NovelExploreBrowse: View {
             .padding(.horizontal, 12)
             #if os(tvOS)
             .frame(width: searchFocused || !query.isEmpty ? 420 : 160, height: 64)
+            // GlassKit's glassOrFill isn't built for tvOS; the field keeps the flat fill there.
+            .background(Color.primary.opacity(0.06), in: Capsule())
             #else
             .frame(width: searchFocused || !query.isEmpty ? 240 : 76, height: SourceStrip.controlSize)
+            .glassOrFill(.regular, Color.primary.opacity(0.06), in: Capsule())
             #endif
-            .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Capsule())
+            .contentShape(Capsule())
+            .onTapGesture { searchFocused = true }
             .animation(.easeInOut(duration: 0.2), value: searchFocused)
             .animation(.easeInOut(duration: 0.2), value: query.isEmpty)
         }
@@ -716,27 +721,45 @@ struct NovelSearchView: View {
         let mine = generation
         hits = []; searched = 0; failed = 0; total = sources.count; running = true
         defer { if generation == mine { running = false } }
-        // Cancelling this task (Stop, new words, leaving the page) ends the loop and drops the stream, which cancels the
-        // searches still running.
+        // A big list holds thousands of sources. Merging and publishing on every answer used to sort the accumulated
+        // hits and redraw the grid thousands of times on the main thread, which made the search look even slower than
+        // the network. Collect answers for a short interval instead; they are merged in arrival order, so the result
+        // is the same. Cancelling this task (Stop, new words, leaving the page) ends the loop and drops the stream,
+        // which cancels the searches still running.
+        var pending: [[NovelBook]] = []
+        var lastFlush = ContinuousClock.now
         for await answer in NovelBooks.search(keyword, in: sources) {
             if Task.isCancelled || key != searchKey { break }
             searched += 1
             searchedKey = key
             switch answer.result {
-            case .success(let books):
-                NovelBooks.merge(books, into: &hits, keyword: keyword, dimension: store.searchDimension, mode: store.searchMode)
+            case .success(let books): pending.append(books)
             case .failure: failed += 1
             }
-            store.lastSearch = (keyword, hits)
-            #if DEBUG
-            // `-qaNovelOpenFirst 1`: opens the first exact match once a few sources have it.
-            if UserDefaults.standard.bool(forKey: "qaNovelOpenFirst"), let hit = hits.first, hit.books.count >= 2, !openedFirst {
-                openedFirst = true
-                openRoute?(Route { AnyView(NovelDetailView(book: hit.book, alternatives: hit.books)) })
-            }
-            #endif
+            let now = ContinuousClock.now
+            guard pending.count >= 8 || lastFlush.duration(to: now) >= .milliseconds(120) else { continue }
+            flush(&pending, keyword: keyword)
+            lastFlush = now
         }
+        if !pending.isEmpty { flush(&pending, keyword: keyword) }
         if !Task.isCancelled, key == searchKey { searchedKey = key }
+    }
+
+    /// Merges the answers collected since the last flush in one pass: one sort and one published change instead of
+    /// one per source. The books keep their arrival order, which is what `merge` uses to break equal ranks.
+    private func flush(_ pending: inout [[NovelBook]], keyword: String) {
+        guard !pending.isEmpty else { return }
+        NovelBooks.merge(pending.flatMap { $0 }, into: &hits, keyword: keyword,
+                         dimension: store.searchDimension, mode: store.searchMode)
+        pending.removeAll()
+        store.lastSearch = (keyword, hits)
+        #if DEBUG
+        // `-qaNovelOpenFirst 1`: opens the first exact match once a few sources have it.
+        if UserDefaults.standard.bool(forKey: "qaNovelOpenFirst"), let hit = hits.first, hit.books.count >= 2, !openedFirst {
+            openedFirst = true
+            openRoute?(Route { AnyView(NovelDetailView(book: hit.book, alternatives: hit.books)) })
+        }
+        #endif
     }
 }
 
@@ -767,8 +790,8 @@ struct NovelShelfView: View {
                         Button {
                             if !selected.insert(entry.id).inserted { selected.remove(entry.id) }
                         } label: {
-                            NovelCard(book: entry.book, caption: NovelProgressText.short(entry), newChapters: entry.newChapters)
-                                .overlay(alignment: .topTrailing) {
+                            NovelCard(entry: entry)
+                                .overlay(alignment: .topLeading) {
                                     Image(systemName: selected.contains(entry.id) ? "checkmark.circle.fill" : "circle")
                                         .font(.title3)
                                         .foregroundStyle(selected.contains(entry.id) ? Brand.accent : .secondary)
