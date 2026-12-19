@@ -35,7 +35,7 @@ jobs:
             ~/Library/Caches/tvbox-libass
             ~/Library/Caches/tvbox-sherpa-onnx
             ~/Library/Caches/tvbox-mpv
-          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh', 'Scripts/build-apple-mpv.sh') }}
+          key: apple-media-v2-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh', 'Scripts/build-apple-mpv.sh') }}
           restore-keys: apple-media-
       # SPM build products: incremental swift test across runs.
       - uses: actions/cache/restore@v4
@@ -47,7 +47,7 @@ jobs:
             spm-build-
       - name: Prepare native libs and stub runtime
         run: |
-          chmod +x Scripts/*.sh
+          chmod +x Scripts/*.sh; rm -rf ~/Library/Caches/tvbox-ffmpeg/lock ~/Library/Caches/tvbox-libass/lock ~/Library/Caches/tvbox-sherpa-onnx/lock ~/Library/Caches/tvbox-mpv/lock # stale locks restored from cache (cancelled run + always-save); fresh runner, nothing is building yet
           command -v cmake >/dev/null || brew install cmake
           Scripts/build-apple-ffmpeg.sh
           Scripts/build-apple-libass.sh
@@ -94,7 +94,7 @@ jobs:
       # existing key is what produced the "cache save failed" warnings, and
       # parallel jobs racing to save the same key would do the same.
       - name: Save media cache
-        if: always() && steps.media-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.media-cache.outputs.cache-hit != 'true' }} # never cache a cancelled build: its lock dirs would poison later runs
         uses: actions/cache/save@v4
         with:
           path: |
@@ -102,7 +102,7 @@ jobs:
             ~/Library/Caches/tvbox-libass
             ~/Library/Caches/tvbox-sherpa-onnx
             ~/Library/Caches/tvbox-mpv
-          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh', 'Scripts/build-apple-mpv.sh') }}
+          key: apple-media-v2-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh', 'Scripts/build-apple-mpv.sh') }}
       - name: Save SPM cache
         if: always()
         uses: actions/cache/save@v4
@@ -146,7 +146,7 @@ jobs:
             ~/Library/Caches/tvbox-libass
             ~/Library/Caches/tvbox-sherpa-onnx
             ~/Library/Caches/tvbox-mpv
-          key: apple-media-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh', 'Scripts/build-apple-mpv.sh') }}
+          key: apple-media-v2-${{ hashFiles('Scripts/build-apple-ffmpeg.sh', 'Scripts/build-apple-libass.sh', 'Scripts/build-apple-sherpa-onnx.sh', 'Scripts/build-apple-mpv.sh') }}
           restore-keys: apple-media-
       # DerivedData per platform: incremental xcodebuild across runs.
       - uses: actions/cache/restore@v4
@@ -158,7 +158,7 @@ jobs:
             derived-${{ matrix.folder }}-
       - name: Prepare native libs and stub runtime
         run: |
-          chmod +x Scripts/*.sh
+          chmod +x Scripts/*.sh; rm -rf ~/Library/Caches/tvbox-ffmpeg/lock ~/Library/Caches/tvbox-libass/lock ~/Library/Caches/tvbox-sherpa-onnx/lock ~/Library/Caches/tvbox-mpv/lock # stale locks restored from cache (cancelled run + always-save); fresh runner, nothing is building yet
           command -v cmake >/dev/null || brew install cmake
           Scripts/build-apple-ffmpeg.sh
           Scripts/build-apple-libass.sh
