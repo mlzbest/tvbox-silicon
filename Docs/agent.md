@@ -36,8 +36,16 @@ OpenAI-compatible endpoint ignores the strict tool schema setting, so its tool c
 - Chat Completions retries once with `reasoning_effort: none` when a server refuses tools because reasoning is on
   (newer OpenAI models and compatible relays), then keeps that choice for later turns of that model; other refusals
   are shown as-is, never retried.
-- `AgentConversation`: the loop. At most 12 tool rounds per message. A `change` tool asks when "Ask before
-  changes" is on; a `destructive` one always asks. Tool results go back to the model as JSON text, cut to ~8 KB.
+- `AgentConversation`: the loop. Each message has a tool budget: 10 rounds, 30 calls, 8 calls in one round
+  (`maxRounds`, `maxCalls`, `maxCallsPerRound`). Calls past it aren't run and their results say why; once it is
+  spent the model gets one more turn to answer in words, and if it calls tools again the loop stops. The system
+  prompt states the budget. A `change` tool asks when "Ask before
+  changes" is on; a `destructive` one always asks. Tool results go back to the model as JSON text, cut to ~8 KB;
+  results from before the viewer's last message are cut to 1.5 KB (`pastResultLimit`) when sent again.
+- Keep payloads small: source ids are `s_` + 8 hex digits (`AgentLookup.sourceID`; the older base64 ids still
+  resolve), `sources_list` has `brief` (id, name, group; 120 a page), and the source-group tools take `match` words
+  to pick sources by name instead of long id lists. A 12-19 log showed 13k output tokens (32 s of "Thinking…") spent
+  writing ids for five groups, and 48k-token requests from paging the whole list.
   The conversation is saved (Application Support/<bundle id>/Assistant, last 50 messages) and restored.
 - `AgentSettings` / Keychain: API keys per base URL; ChatGPT tokens. Never synced to iCloud, never logged.
 - `ChatGPTSignIn`: OpenAI's "Sign in with ChatGPT" for open-source apps (developers.openai.com/siwc):
@@ -107,6 +115,16 @@ form first. Yingxia is free and open source, and the owner turned the ChatGPT si
 `assistant.chatGPTSignIn` = false hides it again. Not on Apple TV (no browser). API keys work everywhere.
 
 ## Tools (App/Agent/Tools)
+
+**Designing a tool's parameters.** Every character the model writes into a call costs generation time (a 12-19 log:
+32 s and 13k tokens to write ids for five calls), so:
+- Ids are short handles. `AgentToolKit.encodeID` gives `prefix_` and 10 hex digits and keeps the parts in
+  `AgentIDTable` (saved beside the conversation as `ids.json`, last 4,000). Never put addresses or payloads in an id.
+  Ids from a source's own lists that are already short (`sub_`, `f_`, `h_`, `g_`, `s_`) are digests the tool looks up.
+- Let the model select instead of enumerate: a query, filter or `match` words (as the source-group tools do) instead
+  of a long list of ids, and one call that takes many ids instead of one call per item.
+- Never make the model copy back what a tool gave it: edits are find/replace (`script_write`), not the whole text.
+- Keep results small too: a `brief` mode for long lists, `capped` pages, and only the fields the next step needs.
 
 `AppAgentTools.all(store:)` returns every tool. Each is small, typed by its JSON Schema, and returns compact JSON
 (lists capped at ~30 items with a `more` count). Effects: read / change / destructive.

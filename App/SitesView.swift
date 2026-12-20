@@ -390,12 +390,19 @@ struct SitesView: View {
     /// A group of the viewer's own with no sources yet: how to fill it, and (not on Apple TV, where a sheet over a pushed
     /// page never settles, #272) the picker that adds several at once.
     @ViewBuilder private func emptyFolder(_ folder: SourceFolder) -> some View {
+        // Sources filed from a turned-off subscription are in the group but show nowhere until it is back on
+        // (#7886); saying the group is empty left the viewer unable to tell the filing had worked (#8077).
+        let filed = folder.keys.count
         #if os(tvOS)
-        EmptyResults(symbol: "folder", title: L10n.text("No Sources in This Group"),
-                     message: L10n.text("Choose this group when you add a source, or move a source in from its menu."))
+        EmptyResults(symbol: "folder",
+                     title: filed == 0 ? L10n.text("No Sources in This Group") : L10n.text("%lld sources", filed),
+                     message: filed == 0 ? L10n.text("Choose this group when you add a source, or move a source in from its menu.")
+                         : L10n.text("These sources are in this group, but none can show right now — a subscription may be turned off, or a source hidden. They stay filed here and show again when their subscription is back on."))
         #else
-        EmptyResults(symbol: "folder", title: L10n.text("No Sources in This Group"),
-                     message: L10n.text("Add sources here, choose this group when you add a source, or move a source in from its menu."),
+        EmptyResults(symbol: "folder",
+                     title: filed == 0 ? L10n.text("No Sources in This Group") : L10n.text("%lld sources", filed),
+                     message: filed == 0 ? L10n.text("Add sources here, choose this group when you add a source, or move a source in from its menu.")
+                         : L10n.text("These sources are in this group, but none can show right now — a subscription may be turned off, or a source hidden. They stay filed here and show again when their subscription is back on."),
                      action: L10n.text("Add Sources…"), actionSymbol: "folder.badge.plus") { addingToFolder = folder }
             .accessibilityIdentifier("sources.group.empty")
         #endif
@@ -787,11 +794,12 @@ private struct GroupSwipe: UIViewRepresentable {
     }
 }
 
-/// Scrolls Arrange Sources while a source being dragged is held at the top or bottom edge (#3033). The list's own
+/// Scrolls Arrange Sources (and Arrange Songs, #7862: a list built the same way, its rows in the last section) while a
+/// source being dragged is held at the top or bottom edge (#3033). The list's own
 /// edge scrolling often never started after a quick drag: from a row partway down the list, or with the finger
 /// stopped below the last row, over the Reset bar, the list stayed where it was however long the source was held.
 /// UIKit's own scrolling, when it does start, is left alone.
-private struct ReorderAutoscroll: UIViewRepresentable {
+struct ReorderAutoscroll: UIViewRepresentable {
     func makeUIView(context: Context) -> Anchor { Anchor() }
     func updateUIView(_ anchor: Anchor, context: Context) {}
 
@@ -5913,16 +5921,47 @@ struct DetailEmbed {
 #if !os(tvOS)
 /// A sheet from a page that forced its own light or dark look gets the app's back (`DetailEmbed.appColorScheme`).
 /// `Color.primary`, not `.primary`: that is the inherited style's first level, the page's white.
-private struct AppColorScheme: ViewModifier {
+struct AppColorScheme: ViewModifier {
     let scheme: ColorScheme?
     func body(content: Content) -> some View {
         if let scheme {
             content.foregroundStyle(Color.primary).environment(\.colorScheme, scheme).preferredColorScheme(scheme)
+                #if os(macOS)
+                .background { SheetWindowAppearance(scheme: scheme) }
+                #endif
         } else {
             content
         }
     }
 }
+
+#if os(macOS)
+/// The Mac sheet's own window in the app's look too. Over a page in a light look (bright art) the sheet window took
+/// Aqua while its list drew dark, so the bottom bar with Done came out white in Dark Mode.
+private struct SheetWindowAppearance: NSViewRepresentable {
+    let scheme: ColorScheme
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.scheme = scheme }
+
+    final class Probe: NSView {
+        var scheme: ColorScheme = .light { didSet { apply() } }
+        private var watch: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // SwiftUI sets the window's appearance again after this view is in it; it is put back each time.
+            watch = window?.observe(\.appearance) { [weak self] _, _ in MainActor.assumeIsolated { self?.apply() } }
+            apply()
+        }
+
+        private func apply() {
+            guard let window else { return }
+            let wanted: NSAppearance.Name = scheme == .dark ? .darkAqua : .aqua
+            if window.appearance?.name != wanted { window.appearance = NSAppearance(named: wanted) }
+        }
+    }
+}
+#endif
 
 /// Opens a scroll view of episodes at one of them (#1173). `scrollTo` from the sheet's onAppear, or its first task,
 /// came before the sheet had laid out its lazy grid and left it at the top. The position is this modifier's own

@@ -552,6 +552,9 @@ enum KubaiSymbols {
         // Rows that came in after the table was made (Start Muted, Play Series Automatically, Show Source Text, Note, music source pages).
         // Rows that came in after that (Points Leaderboard, Picture Aspect Ratio, Check Sources' Stop, a novel source's Save).
         "trophy.fill": "k-trophy-amber",
+        // The Music page's My Library chips and tiles (#7951): Liked Albums & Playlists, Liked Artists.
+        "square.stack.fill": "k-library-orange",
+        "music.mic": "k-users-teal",
         // The player panel's rows and tiles (Sleep Timer, Audio, Previous Episode).
         "moon.zzz": "k-moon-cyan",
         "speaker.wave.2": "k-volume-pink",
@@ -822,6 +825,10 @@ enum KubaiSymbols {
     /// A symbol's artwork in a colour of its own for the rows that ask for that tint; any other tint gets the one above.
     /// Appearance & Tab Bar's rows (#5307): their artwork was grey, or indigo like Icon Style's on the same page.
     static let tinted: [String: [Color: String]] = [
+        // The Music page's My Library (#7951): each place in a colour of its own.
+        "heart.fill": [.red: "k-heart-rose"],
+        "music.note.list": [.cyan: "k-playlist-indigo"],
+        "arrow.down.circle.fill": [.green: "k-download-green"],
         "arrow.down.right.and.arrow.up.left": [.yellow: "k-minimize-yellow"],
         "arrow.up.arrow.down": [.teal: "k-arrow-up-down-teal"],
         "camera.fill": [.green: "k-camera-green"],
@@ -1076,7 +1083,7 @@ enum SettingsNote {
         L10n.text("Sends errors to the developer a few times a day so they can be fixed: the error text with web addresses cut to the server name, the app and system versions, and a random ID. Never your accounts, passwords or viewing history.")
     }
     static var iCloud: String {
-        L10n.text("Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, and your music, comic, book and live sources, bookshelf and reading places the same on devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device.")
+        L10n.text("Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, your music, comic, book and live sources, bookshelf and reading places, and your sign-ins the same on devices signed in to the same iCloud account. Sign-ins go through iCloud Keychain, end-to-end encrypted. Downloads stay on each device.")
     }
     static var support: String {
         L10n.text("Supports TVBox JSON subscriptions, M3U / TXT live playlists, and standard type 1 / type 4 JSON APIs. Media formats depend on the device. Local JavaScript and Python plugins are experimental on Mac, and JAR plugins are experimental on every platform; compatibility varies by source.")
@@ -3452,7 +3459,7 @@ struct AddSubscriptionSheet: View {
                             .foregroundStyle(.primary)
                     }
                     .disabled(store.importing)
-                } footer: { Text(L10n.text("A TVBox JSON subscription, an M3U or TXT live playlist, or Python (.py) and JavaScript (.js) spiders, several at once.")) }
+                } footer: { Text(L10n.text("A TVBox JSON subscription, an M3U or TXT live playlist, Python (.py) and JavaScript (.js) spiders, or a local novel (TXT, EPUB or PDF), several at once.")) }
                 // A phone on the same network pastes the address into a page this device serves (#3719).
                 Section {
                     NavigationLink { LANAddView() } label: {
@@ -3522,12 +3529,14 @@ struct RatingSitesView: View {
 }
 #endif
 
-/// What Add from File offers: a subscription, an M3U / TXT live playlist, or one spider script. A private script
+/// What Add from File offers: a subscription, an M3U / TXT live playlist, one spider script, or a local
+/// novel (TXT / EPUB / PDF, routed to the Novels shelf by `Store.importSubscriptionFiles`). A private script
 /// (.yxjs / .yxpy) is named by extension as well: its type is declared in project.yml (#6840), and naming it here
 /// keeps a downloaded one selectable instead of greyed out as unknown data.
 enum SubscriptionFile {
-    static let types: [UTType] = [.json, .pythonScript, .javaScript, .m3uPlaylist, .plainText, .data]
+    static let types: [UTType] = [.json, .pythonScript, .javaScript, .m3uPlaylist, .plainText, .pdf, .data]
         + ["yxjs", "yxpy"].compactMap { UTType(filenameExtension: $0) }
+        + ["epub"].compactMap { UTType(filenameExtension: $0) }
 }
 
 #if !os(tvOS)
@@ -5682,7 +5691,7 @@ struct ICloudSyncSection: View {
 
     private var footer: String {
         #if os(tvOS)
-        var lines = [L10n.text("Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, and your music, comic, book and live sources, bookshelf and reading places the same on devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device.")]
+        var lines = [L10n.text("Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, your music, comic, book and live sources, bookshelf and reading places, and your sign-ins the same on devices signed in to the same iCloud account. Sign-ins go through iCloud Keychain, end-to-end encrypted. Downloads stay on each device.")]
         #else
         var lines = [SettingsNote.iCloud]
         #endif

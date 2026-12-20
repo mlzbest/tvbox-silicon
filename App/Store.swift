@@ -68,6 +68,8 @@ import TVCore
     private(set) var favorites: Favorites
     /// The listener's own playlists (#1568).
     private(set) var playlists: MusicPlaylists
+    /// Music › Podcasts (#7406): the shows subscribed to and where listening is in each episode. The app's, not a profile's.
+    let podcasts: PodcastLibrary
     /// A playlist's name being asked for, at the root of the window (`musicPlaylistPrompts`, #3551).
     var playlistPrompt: MusicPlaylistPrompt?
     /// The series followed from Discover (追剧, #1186).
@@ -484,6 +486,7 @@ import TVCore
         sourceFolders = SourceFolders(defaults: library.playback)
         sourceAliases = SourceAliases(defaults: library.playback)
         cloudSync = defaults === UserDefaults.standard && !Self.isolated(defaults) ? CloudSync() : nil
+        podcasts = PodcastLibrary(store: defaults === UserDefaults.standard && !Self.isolated(defaults) ? Self.openPodcastStore() : nil)
         let profileFavorites = Favorites(defaults: Self.qaLibraryDefaults(base: defaults) ?? library.defaults)
         favorites = profileFavorites
         MusicOwnModel.install(profileFavorites)
@@ -767,6 +770,11 @@ import TVCore
             return try await self.resolveListening(source)
         }
         music.recordSource = { [weak self] source, position, duration in
+            // A podcast episode's place stays with Podcasts, out of Continue Watching (#7406).
+            if let key = source.podcastKey {
+                self?.podcasts.record(key, position: position, duration: duration)
+                return
+            }
             // An audiobook's place goes to the Novels shelf (#1130).
             if let item = NovelListening.item(source) {
                 NovelStore.shared.record(item.book, chapter: item.chapter, count: item.count,
@@ -837,6 +845,12 @@ import TVCore
     private func resolveListening(_ source: MusicSourceEpisode) async throws -> Channel {
         if let item = NovelListening.item(source) { return try await NovelListening.channel(for: item) }
         let context = source.context
+        // A podcast episode plays its file, from where listening stopped (#7406).
+        if let key = source.podcastKey {
+            guard let url = URL(string: source.address) else { throw TVError.invalidConfiguration }
+            return Channel(name: context.displayName, group: context.videoName, url: url, skipScope: context.id, historyContext: context,
+                           resumePosition: podcasts.progress[key]?.resumePosition)
+        }
         // An episode saved in Offline Cache plays from its file, offline too (#6585).
         if let saved = savedDownload(for: context) {
             let address = try await DownloadLibrary.shared.playbackAddress(for: DownloadLibrary.shared.channel(for: saved).url)
@@ -946,6 +960,22 @@ import TVCore
         // Legado's one-tap import links (legado://import/bookSource?src=…) carry the list's address.
         if let link = URL(string: typed), let inner = NovelSources.importAddress(link) { typed = inner.absoluteString }
         do {
+            // An Apple Podcasts link (pasted alone or in the words its Share button copies) subscribes to the show's own
+            // feed, which Apple's directory names, as a pasted feed does. Through `PodcastLibrary.refresh`, so a show
+            // whose feed refuses this network still comes in, its episodes from the directory.
+            if let appleID = PodcastDirectory.appleID(in: typed) {
+                guard let listed = try await PodcastDirectory.feed(appleID: appleID, http: http) else {
+                    importError = L10n.text("This show has no public feed in Apple Podcasts, so it can't be added. Shows that play only in Apple Podcasts, such as subscriber-only shows, can't be followed in other apps.")
+                    return
+                }
+                let known = podcasts.isSubscribed(listed.feed)
+                let fetched = try await podcasts.refresh(listed.feed, appleID: appleID, http: http)
+                podcasts.subscribe(fetched.show, episodes: fetched.episodes)
+                notice = known ? L10n.text("You already subscribe to the podcast “%@”.", fetched.show.title)
+                    : L10n.text("Subscribed to the podcast “%@”. Listen in Music › Podcasts.", fetched.show.title)
+                if address == nil { subscriptionAddress = ""; subscriptionName = "" }
+                return
+            }
             let url = try WebAddress.resolve(typed: typed)
             switch try await http.subscriptionImport(url, fresh: true) {
             case .subscription(let value):
@@ -990,6 +1020,15 @@ import TVCore
                 let saved = try AListServers.add(servers)
                 notice = saved.count == 1 ? L10n.text("Added the AList server %@. Browse it in Cloud Files.", saved[0].name)
                     : L10n.text("Added %lld AList servers. Browse them in Cloud Files.", saved.count)
+            case .feed(let address, let document) where PodcastFeed.isPodcast(document):
+                // A feed of sound files is a podcast: it goes to Music › Podcasts, not RSS (#7406).
+                let episodes = PodcastFeed.episodes(document, feed: address)
+                let show = PodcastFeed.show(document, feed: address, episodes: episodes)
+                let known = podcasts.isSubscribed(address)
+                podcasts.subscribe(show, episodes: episodes)
+                if known { Task { try? await podcasts.refresh(address) } }
+                notice = known ? L10n.text("You already subscribe to the podcast “%@”.", show.title)
+                    : L10n.text("Subscribed to the podcast “%@”. Listen in Music › Podcasts.", show.title)
             case .feed(let address, let document):
                 // An RSS/Atom feed feeds the RSS section (#6035); adding it again refreshes it.
                 let known = FeedLibrary.shared.subscription(address) != nil
@@ -1039,15 +1078,34 @@ import TVCore
     /// one that fails names its file and the rest still go in. Files that add nothing leave no copy behind.
     func importSubscriptionFiles(_ files: [URL], group: String? = nil) async {
         guard !files.isEmpty else { return }
-        var copied: [URL] = []
+        // A local novel picked here (TXT / EPUB / PDF) goes to the Novels shelf, not through subscription
+        // parsing, which only answered "the data isn't in the right format". A TXT live playlist is not a
+        // novel: it keeps the subscription path, told apart by the same sniff the parser uses.
+        var books: [URL] = [], rest: [URL] = []
         for file in files {
+            if Self.isLocalBook(file) { books.append(file) } else { rest.append(file) }
+        }
+        var bookFailure: String?, bookNotice: String?
+        if !books.isEmpty {
+            let results = await NovelStore.shared.importLocalBooks(urls: books)
+            let imported = results.filter { $0.book != nil }.count
+            let failed = results.filter { $0.error != nil }
+            if imported > 0 { bookNotice = L10n.text("Imported %lld book(s).", imported); notice = bookNotice }
+            if !failed.isEmpty {
+                bookFailure = failed.map { "\($0.fileName): \($0.error ?? "")" }.joined(separator: "\n")
+            }
+        }
+        guard !rest.isEmpty else { importError = bookFailure; return }
+        var copied: [URL] = []
+        for file in rest {
             let scoped = file.startAccessingSecurityScopedResource()
             let result = Result { try ImportedFiles.add(file) }
             if scoped { file.stopAccessingSecurityScopedResource() }
             guard case .success(let url) = result else {
                 if case .failure(let error) = result {
                     Diagnostics.shared.failure("subscription", "import file ext=\(file.pathExtension)", error)
-                    importError = L10n.text("Import failed: %@", error.localizedDescription)
+                    importError = [bookFailure, L10n.text("Import failed: %@", error.localizedDescription)]
+                        .compactMap { $0 }.joined(separator: "\n")
                 }
                 for url in copied { removeImportedFile(url.absoluteString) }
                 return
@@ -1070,9 +1128,22 @@ import TVCore
                 for url in targets.count == 1 ? copied : [imported] { removeImportedFile(url.absoluteString) }
             }
         }
-        importError = failure
+        importError = [bookFailure, failure].compactMap { $0 }.joined(separator: "\n")
+        if importError?.isEmpty == true { importError = nil }
         // Each spider is one source; the last import's notice only counted its own.
         if targets.count > 1, added > 0 { notice = L10n.text("Imported sources: %lld · Live playlists: %lld", added, 0) }
+        else if notice == nil { notice = bookNotice }
+    }
+    /// A picked file that is a local novel rather than a subscription: EPUB and PDF always, TXT unless
+    /// its head reads as a live playlist (the parser's own sniff, on a prefix so a long novel is not
+    /// decoded whole just to route it).
+    private static func isLocalBook(_ file: URL) -> Bool {
+        guard let format = NovelLocalBook.Format.from(name: file.lastPathComponent) else { return false }
+        guard format == .txt else { return true }
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return false }
+        return !Subscription.isLivePlaylist(Data(data.prefix(262_144)), origin: file)
     }
     /// Fetches every enabled subscription again; one that fails keeps its last good copy.
     func refreshSubscriptions() async { await refreshSubscriptions(subscriptions.filter(\.enabled)) }
@@ -1398,6 +1469,14 @@ import TVCore
         cloudSync?.changed("subscriptions")
         cloudSync?.changed("importedFiles")
     }
+    /// The podcasts' file, or nil (memory only, logged) when it can't be opened.
+    private static func openPodcastStore() -> PodcastStore? {
+        do { return try PodcastStore() } catch {
+            Diagnostics.shared.record(.error, "podcasts", "open failed: \(error)")
+            return nil
+        }
+    }
+
     /// Favorites, Continue Watching, subscriptions and the viewer's pins, hides and order follow them to their other
     /// devices. Continue Watching changes every few seconds while a video plays, so it waits longer between writes.
     private func setUpCloudSync() {
@@ -1454,6 +1533,13 @@ import TVCore
         // The Favorites page's pins and folders (#7190, #1540), apart from "favorites" for the same reason.
         sync.register("favoritePins", current: { favorites.pinSyncValues }, apply: { favorites.adoptPins(CloudSync.ordered($0)) })
         sync.register("favoriteFolders", current: { favorites.folderSyncValues }, apply: { favorites.adoptFolders($0.map(\.value)) })
+        // Podcast subscriptions, and the newest listening places (#7406), as Continue Watching's are: newest change wins.
+        let podcasts = podcasts
+        sync.register("podcasts", current: { podcasts.syncValues }, apply: { podcasts.adopt($0) })
+        sync.register("podcastProgress", delay: .seconds(30), modifiedAt: { $0.updated },
+                      current: { podcasts.progressSyncValues() }, apply: { podcasts.adoptProgress($0) })
+        podcasts.onShowsChange = { sync.changed("podcasts") }
+        podcasts.onProgressChange = { sync.changed("podcastProgress") }
         favorites.onPinsChange = { sync.changed("favoritePins") }
         favorites.onFoldersChange = { sync.changed("favoriteFolders") }
         playlists.onChange = { sync.changed("musicPlaylists") }
@@ -1917,7 +2003,8 @@ import TVCore
         }
         let cloud = CloudFile(id: file.fileID, name: file.fileName, isFolder: false, size: file.size)
         playFile(cloud, in: CloudFilesFolder(drive: drive, id: file.folderID, name: file.folderName, files: [cloud]))
-        guard let channel = playing else { return }
+        // A song plays in the music player (#7896), which says itself when the file is gone.
+        guard !MusicCloudFiles.isSong(cloud, in: drive), let channel = playing else { return }
         let position = playbackHistory.entries.first { $0.context.episodeID == file.fileID && $0.context.episodeFlag == file.driveKey }?.position
         Task { [weak self] in
             guard let files = try? await CloudFiles.list(drive, folder: file.folderID), let self else { return }
@@ -2690,11 +2777,26 @@ extension Store {
     /// Plays a file from Cloud Files, where it was left if it was being watched; the folder's other
     /// files follow it.
     func playFile(_ file: CloudFile, in folder: CloudFilesFolder) {
+        // An audio file plays in the music player, with the folder's other audio files as its queue (#7896).
+        if MusicCloudFiles.isSong(file, in: folder.drive) { playSongs(from: file, in: folder); return }
         let channel = CloudFiles.channel(file, in: folder.drive, folder: folder.id, folderName: folder.name, subtitles: folder.subtitles)
         let saved = playbackHistory.entries.first { $0.id == channel.historyContext?.id && $0.context.episodeID == file.id && !$0.completed }
         filesFolder = folder
         playing = saved.map { CloudFiles.channel(file, in: folder.drive, folder: folder.id, folderName: folder.name, resumePosition: $0.resumePosition,
                                                  subtitles: folder.subtitles) } ?? channel
+    }
+
+    /// A Cloud Files folder's audio files in the music player, from `file` (#7896): each streams from the drive when its
+    /// turn comes. Opened as a listening source's chapter opens it on iPhone and iPad, where the page has no music strip.
+    func playSongs(from file: CloudFile, in folder: CloudFilesFolder) {
+        var files = folder.files.filter { MusicCloudFiles.isSong($0, in: folder.drive) }
+        if !files.contains(where: { $0.id == file.id }) { files = [file] }
+        let start = files.firstIndex { $0.id == file.id } ?? 0
+        Diagnostics.shared.record(.info, "music", "cloud files queue=\(files.count) drive=\(folder.drive.isAList ? "alist" : folder.drive.key)")
+        music.play(MusicQueue(tracks: MusicCloudFiles.tracks(files, in: folder.drive), start: start, source: folder.name))
+        #if os(iOS)
+        music.presentsPlayer = true
+        #endif
     }
 
     #if !os(tvOS)
