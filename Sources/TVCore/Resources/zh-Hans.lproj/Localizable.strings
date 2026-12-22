@@ -1047,7 +1047,7 @@
 "Send" = "发送";
 "Sending…" = "正在发送…";
 "View on GitHub" = "在 GitHub 上查看";
-"Thanks! Your feedback is issue #%lld." = "谢谢！你的反馈已提交为问题 #%lld。";
+"Thanks! Your feedback is issue #%@." = "谢谢！你的反馈已提交为问题 #%@。";
 "You've sent a lot of feedback. Please try again later." = "你发送的反馈太多了，请稍后再试。";
 "You're sending feedback too quickly. Wait a minute and try again." = "发送得太快了，请等一分钟再试。";
 "You can send %lld messages in 24 hours and have sent them all. You can send another after %@." = "每 24 小时最多可以发送 %lld 条反馈，你已经发满了。%@ 之后可以再发一条。";
@@ -1066,6 +1066,7 @@
 "What's on your mind?" = "想说点什么？";
 "Sent with your message" = "随消息一起发送";
 "Your feedback becomes a public issue on Yingxia's GitHub page, with the app and system versions, the device model, the language and the included details. Please don't include accounts or passwords." = "你的反馈会作为公开问题发布在映匣的 GitHub 页面上，并附带 App 与系统版本、设备型号、语言和附带信息。请勿填写账号或密码。";
+"Your feedback becomes a public issue on Yingxia's GitHub page, with the app and system versions, the device model and the language. Please don't include accounts or passwords." = "你的反馈会作为公开问题发布在映匣的 GitHub 页面上，并附带 App 与系统版本、设备型号和语言。请勿填写账号或密码。";
 "Included Details" = "附带信息";
 "Include Details" = "附带信息";
 "Add Photos or Videos" = "添加照片或视频";
@@ -1084,7 +1085,7 @@
 "Pictures can be up to %@." = "图片最大 %@。";
 "Your subscriptions and what you played lately help find the problem. Edit or remove anything you'd rather keep private." = "你的订阅和最近播放的内容有助于找到问题。不想公开的内容可以修改或删除。";
 "Thank You!" = "谢谢你！";
-"Your feedback is now issue #%lld on GitHub." = "你的反馈已成为 GitHub 上的问题 #%lld。";
+"Your feedback is now issue #%@ on GitHub." = "你的反馈已成为 GitHub 上的问题 #%@。";
 "Send Another" = "再发一条";
 "Your Feedback" = "我的反馈";
 "Feedback from Pro members is handled first." = "Pro 会员的反馈会优先处理。";
@@ -2509,7 +2510,7 @@
 "Enter a code" = "输入兑换码";
 "Feedback points" = "反馈积分";
 "Feedback points and Pro codes" = "反馈积分和 Pro 兑换码";
-"Feedback you send counts toward points, more for each message the developer adopts, and you can redeem Pro codes. Feedback this device sent in the last 30 days counts too." = "你发送的反馈会累计积分，被开发者采纳的反馈积分更多，还可以兑换 Pro。这台设备最近 30 天发送的反馈也会计入。";
+"Feedback you send counts toward points, more for each message the developer adopts, and you can redeem Pro codes. Feedback this device sent in the last 30 days counts too." = "你发送的反馈会累计积分，被开发者采纳的反馈积分更多。你还可以使用兑换码开通 Pro。这台设备最近 30 天发送的反馈也会计入。";
 "Feedback you send counts toward points, more for each message the developer adopts. Feedback this device sent in the last 30 days counts too." = "你发送的反馈会累计积分，被开发者采纳的反馈积分更多。这台设备最近 30 天发送的反馈也会计入。";
 "Lifetime" = "永久";
 "%lld points" = "%lld 积分";
@@ -2987,8 +2988,8 @@
 "Couldn’t open “%@”." = "无法打开“%@”。";
 "All Sources Paused" = "来源已全部暂停";
 "All sources are paused after repeated failures, so nothing was searched." = "所有来源多次失败后已暂停，所以这次没有搜索。";
-"Already sent as issue #%lld." = "这条反馈已提交为问题 #%lld。";
-"Already sent as issue #%lld on GitHub." = "这条反馈已是 GitHub 上的问题 #%lld。";
+"Already sent as issue #%@." = "这条反馈已提交为问题 #%@。";
+"Already sent as issue #%@ on GitHub." = "这条反馈已是 GitHub 上的问题 #%@。";
 "Already in Up Next" = "已在待播清单中";
 "Added 1 song to Up Next" = "已将 1 首歌曲添加到待播清单";
 "Added %lld songs to Up Next" = "已将 %lld 首歌曲添加到待播清单";
@@ -4083,6 +4084,8 @@
 "Shows the faces of people who watched a title on Discover covers. Turn off to hide them there; a title's own page still lists who watched." = "在发现页的封面上显示看过该作品的人的头像。关闭后封面上不再显示，作品详情页仍可查看观看者。";
 /* What the feedback page sends (#6010) */
 "Also sent with your feedback: the diagnostic log (only the developer sees it), and the subscription list and recently played shown under Included Details (they appear in the public issue). To leave them out, turn off Included Details and Attach Diagnostic Log before you send." = "这条反馈还会一并发送：诊断日志（仅开发者可见），以及“附带信息”中显示的订阅列表和最近播放记录（会出现在公开的 Issue 中）。如果不想发送，请在发送前关闭“附带信息”和“附带诊断日志”。";
+"Also sent with your feedback: the diagnostic log (only the developer sees it). To leave it out, turn off Attach Diagnostic Log before you send." = "这条反馈还会一并发送：诊断日志（仅开发者可见）。如果不想发送，请在发送前关闭“附带诊断日志”。";
+"Also sent with your feedback: the subscription list and recently played shown under Included Details (they appear in the public issue). To leave them out, turn off Included Details before you send." = "这条反馈还会一并发送：“附带信息”中显示的订阅列表和最近播放记录（会出现在公开的 Issue 中）。如果不想发送，请在发送前关闭“附带信息”。";
 "Copy Title" = "拷贝标题";
 /* Novel reader: Read Aloud (Kokoro voice) */
 "Read Aloud" = "朗读";
@@ -4412,7 +4415,7 @@
 "Show Original" = "显示原文";
 "Add Details" = "补充说明";
 "What would you like to add?" = "还想补充什么？";
-"Added to issue #%lld." = "已补充到 #%lld。";
+"Added to issue #%@." = "已补充到 #%@。";
 "Add Pictures" = "添加图片";
 "Next Song" = "下一首";
 "Previous Song" = "上一首";
