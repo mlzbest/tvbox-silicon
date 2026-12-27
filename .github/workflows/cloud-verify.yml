@@ -7,14 +7,14 @@ name: Cloud Verify (incognito-10420)
 
 on:
   push:
-    branches: [cloud-verify-10212]
+    branches: [cloud-verify-incognito]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloud-verify-10212
+  group: cloud-verify-incognito
   cancel-in-progress: true
 
 jobs:
