@@ -3,18 +3,18 @@
 # Optimized 2026-12-13: test + three platform compiles run as parallel jobs
 # (was one serial job, 55-65 min). Same checks, same two skips, same stub
 # AppleRuntime; no IPA was ever packaged here.
-name: Cloud Verify (incognito-10420)
+name: Cloud Verify (manga-refresh)
 
 on:
   push:
-    branches: [cloud-verify-incognito]
+    branches: [cloud-verify-manga-refresh]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloud-verify-incognito
+  group: cloud-verify-manga-refresh
   cancel-in-progress: true
 
 jobs:
