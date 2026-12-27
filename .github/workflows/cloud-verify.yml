@@ -3,18 +3,18 @@
 # Optimized 2026-12-13: test + three platform compiles run as parallel jobs
 # (was one serial job, 55-65 min). Same checks, same two skips, same stub
 # AppleRuntime; no IPA was ever packaged here.
-name: Cloud Verify (manga-refresh)
+name: Cloud Verify (shelf-fast)
 
 on:
   push:
-    branches: [cloud-verify-manga-refresh]
+    branches: [cloud-verify-shelf-fast]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloud-verify-manga-refresh
+  group: cloud-verify-shelf-fast
   cancel-in-progress: true
 
 jobs:
