@@ -3,18 +3,18 @@
 # Optimized 2026-12-13: test + three platform compiles run as parallel jobs
 # (was one serial job, 55-65 min). Same checks, same two skips, same stub
 # AppleRuntime; no IPA was ever packaged here.
-name: Cloud Verify (douyin-sso)
+name: Cloud Verify (douyin+novel-cf)
 
 on:
   push:
-    branches: [cloud-verify-douyin-sso]
+    branches: [cloud-verify-douyin-novel-cf]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloud-verify-douyin-sso
+  group: cloud-verify-douyin-novel-cf
   cancel-in-progress: true
 
 jobs:
