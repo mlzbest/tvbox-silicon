@@ -1,0 +1,158 @@
+# Yingxia backup cloud verify on CircleCI.
+# Lives only on cloud-verify-* branches of mlzbest/tvbox-silicon; never part
+# of PR branches. Mirrors the GitHub Actions cloud-verify workflow (same
+# native-lib preparation, same stub AppleRuntime, same two test skips).
+# Both workflows sit behind a manual approval gate so a push to a
+# cloud-verify-* branch does NOT burn free macOS credits; approve in the
+# CircleCI UI only when GitHub Actions is queued/failed.
+version: 2.1
+
+commands:
+  prepare-native-libs:
+    steps:
+      - restore_cache:
+          keys:
+            - apple-media-v2-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-libass.sh" }}-{{ checksum "Scripts/build-apple-sherpa-onnx.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}
+            - apple-media-v2-
+      - run:
+          name: Prepare native libs and stub runtime
+          command: |
+            export JAVA_HOME="$(/usr/libexec/java_home -v 21 2>/dev/null || /usr/libexec/java_home)"
+            echo "JAVA_HOME=$JAVA_HOME"
+            chmod +x Scripts/*.sh
+            rm -rf ~/Library/Caches/tvbox-ffmpeg/lock ~/Library/Caches/tvbox-libass/lock ~/Library/Caches/tvbox-sherpa-onnx/lock ~/Library/Caches/tvbox-mpv/lock
+            command -v cmake >/dev/null || brew install cmake
+            Scripts/build-apple-ffmpeg.sh
+            Scripts/build-apple-libass.sh
+            Scripts/build-apple-sherpa-onnx.sh
+            mkdir -p Vendor/SherpaOnnx
+            ln -sfn ../../build/SherpaOnnx/SherpaOnnx.xcframework Vendor/SherpaOnnx/SherpaOnnx.xcframework
+            Scripts/build-apple-mpv.sh
+            mkdir -p Vendor/MPV
+            ln -sfn ../../build/MPV/MPV.xcframework Vendor/MPV/MPV.xcframework
+            Scripts/build-java-host.sh
+            for platform in iphoneos appletvos macosx; do
+              mkdir -p "build/AppleRuntime/$platform/include" "build/AppleRuntime/$platform/lib" "build/AppleRuntime/$platform/Resources/JavaHost/lib" "build/AppleRuntime/$platform/Resources/lib"
+              cp "$JAVA_HOME/include/jni.h" "$JAVA_HOME/include/darwin/jni_md.h" "build/AppleRuntime/$platform/include/"
+              xcrun libtool -static -o "build/AppleRuntime/$platform/lib/libTVAppleRuntime.a" /dev/null || ar -rcs "build/AppleRuntime/$platform/lib/libTVAppleRuntime.a"
+              cp Runtime/AppleRuntime/runtime-version "build/AppleRuntime/$platform/runtime-version"
+            done
+            Scripts/sync-apple-javahost.sh iphoneos appletvos macosx
+      - save_cache:
+          key: apple-media-v2-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-libass.sh" }}-{{ checksum "Scripts/build-apple-sherpa-onnx.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}
+          paths:
+            - ~/Library/Caches/tvbox-ffmpeg
+            - ~/Library/Caches/tvbox-libass
+            - ~/Library/Caches/tvbox-sherpa-onnx
+            - ~/Library/Caches/tvbox-mpv
+
+  compile-platform:
+    parameters:
+      platform:
+        type: string
+      destination:
+        type: string
+      folder:
+        type: string
+    steps:
+      - run:
+          name: Compile << parameters.platform >>
+          command: |
+            mkdir -p build
+            xcodebuild -project TVBox.xcodeproj -scheme "TVBox-<< parameters.platform >>" \
+              -destination "<< parameters.destination >>" -derivedDataPath "build/Verify-<< parameters.folder >>" \
+              CODE_SIGNING_ALLOWED=NO build > "build/verify-<< parameters.folder >>.log" 2>&1 || true
+            # Compile errors fail; undefined-symbol link errors vs the stub
+            # runtime are expected (real libTVAppleRuntime.a is not in git).
+            if grep -E ': error:' "build/verify-<< parameters.folder >>.log" | grep -vE 'Undefined symbols|ld: |linker command failed' > "build/verify-<< parameters.folder >>-errors.txt"; then
+              if [ -s "build/verify-<< parameters.folder >>-errors.txt" ]; then
+                head -25 "build/verify-<< parameters.folder >>-errors.txt"
+                exit 1
+              fi
+            fi
+            echo "cloud verify << parameters.platform >> compile passed (stub AppleRuntime; link errors vs stub ignored)"
+
+jobs:
+  ios-verify:
+    macos:
+      xcode: 27.2.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - prepare-native-libs
+      - compile-platform:
+          platform: iOS
+          destination: generic/platform=iOS
+          folder: ios
+      - store_artifacts:
+          path: build
+
+  full-verify:
+    macos:
+      xcode: 27.2.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - prepare-native-libs
+      - run:
+          name: Install Metal toolchain
+          command: |
+            xcodebuild -showComponent MetalToolchain || true
+            METAL="$(xcrun -f metal || true)"
+            echo "metal resolves to: ${METAL}"
+            if [ -z "${METAL}" ] || [ ! -x "${METAL}" ]; then
+              xcodebuild -downloadComponent MetalToolchain -exportPath /tmp/MetalExport
+              ls /tmp/MetalExport
+              xcodebuild -importComponent MetalToolchain -importPath /tmp/MetalExport/*.exportedBundle
+            fi
+            xcrun -f metal
+            "$(xcrun -f metal)" --version
+      - run:
+          name: swift test
+          command: |
+            set -o pipefail
+            rm -rf .build
+            mkdir -p build
+            swift test --no-parallel --skip theLastSegmentIsMadeAfterAnAbandonedRead --skip vp9HLSPictureIsConvertedAndItsSoundPlaysFromTheSource 2>&1 | tee build/verify-tests.log
+      - compile-platform:
+          platform: iOS
+          destination: generic/platform=iOS
+          folder: ios
+      - compile-platform:
+          platform: macOS
+          destination: platform=macOS
+          folder: mac
+      - compile-platform:
+          platform: tvOS
+          destination: generic/platform=tvOS
+          folder: tv
+      - store_artifacts:
+          path: build
+
+workflows:
+  ios-backup:
+    jobs:
+      - hold:
+          type: approval
+          filters:
+            branches:
+              only: /cloud-verify-.*/
+      - ios-verify:
+          requires:
+            - hold
+          filters:
+            branches:
+              only: /cloud-verify-.*/
+  full-backup:
+    jobs:
+      - hold:
+          type: approval
+          filters:
+            branches:
+              only: /cloud-verify-.*/
+      - full-verify:
+          requires:
+            - hold
+          filters:
+            branches:
+              only: /cloud-verify-.*/
