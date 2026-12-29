@@ -1,0 +1,137 @@
+# Cloud verification for the features-1-4 stack (auto-switch-source +
+# audio-only + short-drama-swipe-default + radio-favorites), which has no
+# local Xcode on the author's machine. This file lives only on the
+# cloud-verify-features-1-4 branch of the fork; it is not part of any PR.
+#
+# The repository's own CI (.github/workflows/ci.yml) runs on the upstream
+# repo's self-hosted macOS runners, which a fork cannot use, so this
+# workflow runs the same checks on GitHub-hosted macOS runners instead:
+# lint, build for tvOS and iOS (compile + link, no code signing), and the
+# unit tests on a tvOS simulator.
+name: Cloud Verify (features-1-4)
+
+on:
+  push:
+    branches: [cloud-verify-features-1-4]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-verify-features-1-4
+  cancel-in-progress: true
+
+env:
+  TVOS_DESTINATION: "platform=tvOS Simulator,name=Apple TV 4K (3rd generation),OS=latest"
+  IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17 Pro,OS=latest"
+
+jobs:
+  verify:
+    name: lint + build + unit tests (GitHub-hosted macOS)
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Verify the features-1-4 stack is present
+        run: |
+          set -euo pipefail
+          if grep -RInE '^(<<<<<<<|>>>>>>>|=======)$' App Sources Packages Tests AppTests 2>/dev/null; then
+            echo "::error::conflict markers present"
+            exit 1
+          fi
+          echo "no conflict markers"
+          git log --oneline -5
+          git diff --stat HEAD~1 HEAD || true
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          xcrun simctl list runtimes
+
+      - name: Install lint tools
+        run: |
+          brew install swiftlint swiftformat xcodegen
+
+      - name: SwiftLint (strict, mirrors CI)
+        run: swiftlint lint --strict
+
+      - name: SwiftFormat (lint, mirrors CI)
+        run: swiftformat --lint .
+
+      - name: Generate project
+        run: |
+          xcodegen generate
+          git diff --stat TVBox.xcodeproj || true
+
+      - name: Cache SwiftPM checkouts
+        uses: actions/cache@v4
+        with:
+          path: .build/checkouts
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      - name: Build for tvOS (app + unit tests + UI tests compile)
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project TVBox.xcodeproj \
+            -scheme TVBox \
+            -destination "$TVOS_DESTINATION" \
+            -derivedDataPath .build/DerivedData \
+            -clonedSourcePackagesDirPath .build/checkouts \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build-tvos.log | tail -n 100
+
+      - name: Build for iOS (compile + link, mirrors CI)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project TVBox.xcodeproj \
+            -scheme TVBoxiOS \
+            -destination "$IOS_DESTINATION" \
+            -derivedDataPath .build/DerivedData-iOS \
+            -clonedSourcePackagesDirPath .build/checkouts \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build-ios.log | tail -n 100
+
+      - name: Run unit tests on tvOS simulator
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project TVBox.xcodeproj \
+            -scheme TVBox \
+            -destination "$TVOS_DESTINATION" \
+            -derivedDataPath .build/DerivedData \
+            -only-testing:TVBoxTests \
+            -resultBundlePath TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee test-tvos.log | tail -n 200
+
+      - name: Summarize failures
+        if: failure()
+        run: |
+          for log in build-tvos.log build-ios.log test-tvos.log; do
+            if [ -f "$log" ]; then
+              echo "===== $log: errors and failures ====="
+              grep -nE 'error:|warning: .*deprecated|TEST FAILED|Failing tests:|^\s+[-A-Za-z0-9_.]+\(\)' "$log" | head -n 200 || true
+              echo "===== $log: last 60 lines ====="
+              tail -n 60 "$log"
+            fi
+          done
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-verify-logs-${{ github.run_number }}
+          path: |
+            build-tvos.log
+            build-ios.log
+            test-tvos.log
+          if-no-files-found: ignore
+          retention-days: 7
