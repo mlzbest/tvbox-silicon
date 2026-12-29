@@ -226,6 +226,33 @@ public enum BackgroundSound {
     public static func isOn(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: key) }
 }
 
+/// Audio Only for the video playing now: the picture is put away and only its sound plays, in the
+/// foreground, with the screen locked and with the app left, as a music app would. It is the viewer's
+/// choice for this sitting, not a setting: nothing is stored, the next video starts with its picture,
+/// and turning it off brings the picture back where the sound has reached. It stands in for Play Sound
+/// in Background (`BackgroundSound`) for this video alone, so nobody has to turn that on for every
+/// video to listen to one; while it is on, leaving the app does not float the picture either.
+public enum AudioOnlyPlayback {
+    /// Whether leaving the app keeps the sound playing: the setting, or Audio Only for this video.
+    public static func keepsSoundInBackground(backgroundSound: Bool, audioOnly: Bool) -> Bool {
+        backgroundSound || audioOnly
+    }
+
+    /// Whether leaving the app floats the picture: never while only the sound is wanted.
+    public static func startsPictureInPictureWhenLeaving(allowed: Bool, backgroundSound: Bool, audioOnly: Bool) -> Bool {
+        allowed && !keepsSoundInBackground(backgroundSound: backgroundSound, audioOnly: audioOnly)
+    }
+
+    /// Whether leaving the app pauses the video (`MobilePlayerView`): only when nothing carries it on
+    /// away from the screen — no floating window, no sound kept playing, not cast or AirPlayed, and
+    /// not already paused by the viewer.
+    public static func pausesWhenLeaving(pictureInPictureAllowed: Bool, backgroundSound: Bool, audioOnly: Bool,
+                                         pictureInPictureActive: Bool, playingElsewhere: Bool, paused: Bool) -> Bool {
+        !pictureInPictureAllowed && !keepsSoundInBackground(backgroundSound: backgroundSound, audioOnly: audioOnly)
+            && !pictureInPictureActive && !playingElsewhere && !paused
+    }
+}
+
 /// The edge the full-screen lock button sits on: the left, as in Bilibili, or the right, for the thumb of a hand that
 /// holds the phone there (#1922).
 public enum LockButtonSide: String, CaseIterable, Sendable {
@@ -387,6 +414,29 @@ public enum PictureSlide: String, CaseIterable, Sendable {
     public var setsLevels: Bool { self != .off }
     public var switchesEpisodes: Bool { self == .episodes }
     public var switchesRightEpisodes: Bool { self == .rightEpisodes }
+
+    /// Whether the viewer has ever picked what a slide does. Every picker writes all three keys, so any
+    /// one of them being stored means the choice is theirs and nothing below second-guesses it.
+    public static func choiceMade(in defaults: UserDefaults = .standard) -> Bool {
+        [PictureLevel.key, episodesKey, rightEpisodesKey].contains { defaults.object(forKey: $0) != nil }
+    }
+
+    /// A short drama, as the source names it (`Video.category`), or a short-form serial it doesn't: an
+    /// episode of a few minutes among twenty or more on its line. A series of ordinary length, however
+    /// many episodes, and a handful of short ones are not.
+    public static func isShortDrama(category: String?, duration: Double, episodesInLine: Int) -> Bool {
+        if FavoriteType(category: category) == .short { return true }
+        return duration.isFinite && duration > 0 && duration <= 360 && episodesInLine >= 20
+    }
+
+    /// What a slide does on this picture. Short dramas are watched by sliding to the next episode, as
+    /// in short-video apps (#10778), so a full-screen one does that until the viewer picks something
+    /// else; their pick, and every other video, keeps exactly what the settings hold.
+    public static func effective(levels: Bool, episodes: Bool, rightEpisodes: Bool,
+                                 shortDrama: Bool, fullScreen: Bool, chosen: Bool) -> PictureSlide {
+        if shortDrama && fullScreen && !chosen { return .episodes }
+        return PictureSlide(levels: levels, episodes: episodes, rightEpisodes: rightEpisodes)
+    }
 
     /// The episode a slide `y` points down (negative: up) goes to if it ends now, at `velocity` points per second: up is
     /// the next one (false), down the one before (true). Nil when it is too short, or on its way back.
