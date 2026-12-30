@@ -120,7 +120,7 @@ jobs:
   compile:
     runs-on: xcode-27
     timeout-minutes: 60
-    strategy:
+        strategy:
       fail-fast: false
       matrix:
         include:
