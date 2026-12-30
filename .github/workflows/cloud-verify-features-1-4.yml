@@ -208,16 +208,16 @@ jobs:
 
   # Early signal only: Intel runner, swift build syntax/type check.
   # Does NOT replace the arm64 (xcode-27) test/compile jobs above.
-          intel-early-signal:
-          name: Intel macOS early signal (swift build, not arm64)
-          runs-on: macos-15-intel
-          timeout-minutes: 30
-          continue-on-error: true
-          steps:
-            - uses: actions/checkout@v4
-            - name: Early signal - swift build TVCore (Intel, not arm64)
-              run: |
-                echo "::notice::Intel early signal only; does not replace arm64 verification"
-                uname -m
-                swift --version
-                swift build --target TVCore
+      intel-early-signal:
+      name: Intel macOS early signal (swift build, not arm64)
+      runs-on: macos-15-intel
+      timeout-minutes: 30
+      continue-on-error: true
+      steps:
+        - uses: actions/checkout@v4
+        - name: Early signal - swift build TVCore (Intel, not arm64)
+          run: |
+            echo "::notice::Intel early signal only; does not replace arm64 verification"
+            uname -m
+            swift --version
+            swift build --target TVCore
