@@ -65,6 +65,8 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
     private(set) var sourceFolders: SourceFolders
     /// The viewer's names and notes for sources (#7202), shown in the merged subscription.
     private(set) var sourceAliases: SourceAliases
+    /// Each source's own cloud drive order (#7563).
+    private(set) var sourceLines: SourceLineRules
     /// Check Sources (#3626): kept here so a check goes on while its page is closed.
     private(set) var sourceCheck: SourceCheck
     /// Check Live Sources (#5985): likewise kept here while its page is closed.
@@ -808,25 +810,26 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
         #endif
     }
     /// Where a profile's library lives: the main defaults and the shared history for the main profile (QA's isolated
-    /// data keeps the player's apart), the profile's own suite and folder for the others. Continue Watching and each
-    /// title's skip times are rows of the profile's `UserDatabase`.
+    /// data keeps the player's apart), the profile's own suite and folder for the others. Continue Watching, each
+    /// title's skip times and the favorites are rows of the profile's `UserDatabase` (`database`; nil for tests
+    /// and QA's isolated data, whose favorites stay in their defaults).
     private static func library(for profile: Profile, base: UserDefaults)
-        -> (defaults: UserDefaults, playback: UserDefaults, history: PlaybackHistory, folder: URL?) {
+        -> (defaults: UserDefaults, playback: UserDefaults, history: PlaybackHistory, folder: URL?, database: URL?) {
         if !profile.isMain, let folder = Profiles.shared.folder(for: profile) {
             let defaults = Profiles.shared.defaults(for: profile)
             let database = UserDatabase.url(folder: folder)
             EpisodeSkipSettings.keep(in: database, for: defaults)
-            return (defaults, defaults, PlaybackHistory(file: folder.appending(path: "playback-history-v1.json"), database: database, defaults: defaults), folder)
+            return (defaults, defaults, PlaybackHistory(file: folder.appending(path: "playback-history-v1.json"), database: database, defaults: defaults), folder, database)
         }
         if isolated(base) {
             let player = UserDefaults(suiteName: "com.tvbox.yingxia.qa.player") ?? base
             let database = URL.cachesDirectory.appending(path: "qa-player-UserData.sqlite")
             EpisodeSkipSettings.keep(in: database, for: player)
-            return (base, player, PlaybackHistory(file: URL.cachesDirectory.appending(path: "qa-player-history.json"), database: database, defaults: player), nil)
+            return (base, player, PlaybackHistory(file: URL.cachesDirectory.appending(path: "qa-player-history.json"), database: database, defaults: player), nil, nil)
         }
         // Tests' own defaults keep their times in them.
         if base === UserDefaults.standard { EpisodeSkipSettings.keep(in: UserDatabase.mainURL, for: base) }
-        return (base, base, .shared, nil)
+        return (base, base, .shared, nil, base === UserDefaults.standard ? UserDatabase.mainURL : nil)
     }
     init(defaults: UserDefaults = .standard) {
         #if os(macOS)
@@ -882,9 +885,12 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
         sourceOrder = SourceOrder(defaults: library.playback)
         sourceFolders = SourceFolders(defaults: library.playback)
         sourceAliases = SourceAliases(defaults: library.playback)
+        sourceLines = SourceLineRules(defaults: library.playback)
         cloudSync = defaults === UserDefaults.standard && !Self.isolated(defaults) ? CloudSync() : nil
         podcasts = PodcastLibrary(store: defaults === UserDefaults.standard && !Self.isolated(defaults) ? Self.openPodcastStore() : nil)
-        let profileFavorites = Favorites(defaults: Self.qaLibraryDefaults(base: defaults) ?? library.defaults)
+        let qaDefaults = Self.qaLibraryDefaults(base: defaults)
+        let profileFavorites = Favorites(defaults: qaDefaults ?? library.defaults,
+                                         database: qaDefaults == nil ? library.database : nil)
         favorites = profileFavorites
         MusicOwnModel.install(profileFavorites)
         playlists = MusicPlaylists(defaults: Self.qaLibraryDefaults(base: defaults) ?? library.defaults)
@@ -1091,7 +1097,9 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
         sourceOrder = SourceOrder(defaults: library.playback)
         sourceFolders = SourceFolders(defaults: library.playback)
         sourceAliases = SourceAliases(defaults: library.playback)
-        favorites = Favorites(defaults: Self.qaLibraryDefaults(base: baseDefaults) ?? library.defaults)
+        sourceLines = SourceLineRules(defaults: library.playback)
+        let qaDefaults = Self.qaLibraryDefaults(base: baseDefaults)
+        favorites = Favorites(defaults: qaDefaults ?? library.defaults, database: qaDefaults == nil ? library.database : nil)
         MusicOwnModel.install(favorites)
         playlists = MusicPlaylists(defaults: Self.qaLibraryDefaults(base: baseDefaults) ?? library.defaults)
         videoPlaylists = VideoPlaylists(defaults: Self.qaLibraryDefaults(base: baseDefaults) ?? library.defaults)
@@ -1991,6 +1999,7 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
         sourceOrder.moveOrigin(from: old, to: new)
         sourceFolders.moveOrigin(from: old, to: new)
         sourceAliases.moveOrigin(from: old, to: new)
+        sourceLines.moveOrigin(from: old, to: new)
         SourceHealth.shared.moveOrigin(from: old, to: new)
         playbackHistory.moveOrigin(from: old, to: new)
         favorites.moveOrigin(from: old, to: new)
@@ -2358,6 +2367,9 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
         order.onChange = { sync.changed("sourceOrder"); sync.changed("sourceOrderOn") }
         folders.onChange = { sync.changed("sourceFolders") }
         aliases.onChange = { sync.changed("sourceAliases") }
+        let lines = sourceLines
+        sync.register("sourceLines", current: { lines.syncValues }, apply: { lines.adopt($0) })
+        lines.onChange = { sync.changed("sourceLines") }
         if alistServersObserver == nil {
             alistServersObserver = NotificationCenter.default.addObserver(forName: AListServers.changed, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.cloudSync?.changed("alistServers") }
@@ -2596,7 +2608,8 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
     /// Another profile's library, from what it saved.
     private func storedLibrary(_ profile: Profile) -> BackupLibrary {
         let library = Self.library(for: profile, base: baseDefaults)
-        return BackupLibrary(defaults: library.defaults, playback: library.playback, history: library.history, legacy: baseDefaults)
+        return BackupLibrary(defaults: library.defaults, playback: library.playback, history: library.history, legacy: baseDefaults,
+                             database: library.database)
     }
 
     /// A backup of every profile and of the sources and servers added for the whole app. The libraries are read here, on
