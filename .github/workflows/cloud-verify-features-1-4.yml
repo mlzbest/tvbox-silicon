@@ -208,7 +208,7 @@ jobs:
 
   # Early signal only: Intel runner, swift build syntax/type check.
   # Does NOT replace the arm64 (xcode-27) test/compile jobs above.
-      intel-early-signal:
+    intel-early-signal:
       name: Intel macOS early signal (swift build, not arm64)
       runs-on: macos-15-intel
       timeout-minutes: 30
