@@ -220,4 +220,4 @@ jobs:
             echo "::notice::Intel early signal only; does not replace arm64 verification"
             uname -m
             swift --version
-          swift build --target TVCore
+            swift build --target TVCore
