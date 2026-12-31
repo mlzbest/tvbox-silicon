@@ -5815,3 +5815,6 @@
 "Show Danmaku For" = "Show Danmaku For";
 "A short drama is one its source calls a short drama, or one from a source or line named for them. Finding danmaku by hand still shows it for that play." = "A short drama is one its source calls a short drama, or one from a source or line named for them. Finding danmaku by hand still shows it for that play.";
 "Off for this kind of video (Settings › Danmaku). Finding danmaku by hand still shows it." = "Off for this kind of video (Settings › Danmaku). Finding danmaku by hand still shows it.";
+"Chapter Groups" = "Chapter Groups";
+"Chapters %@" = "Chapters %@";
+"%lld chapters a group" = "%lld chapters a group";

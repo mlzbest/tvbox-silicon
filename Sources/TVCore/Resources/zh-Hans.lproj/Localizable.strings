@@ -5813,3 +5813,6 @@
 "Show Danmaku For" = "显示弹幕的视频";
 "A short drama is one its source calls a short drama, or one from a source or line named for them. Finding danmaku by hand still shows it for that play." = "短剧指源分类标为短剧的作品，或来自名称带短剧的源或线路。手动查找弹幕时，本次播放仍会显示。";
 "Off for this kind of video (Settings › Danmaku). Finding danmaku by hand still shows it." = "此类视频已关闭弹幕（设置 › 弹幕）。手动查找仍可显示。";
+"Chapter Groups" = "章节分组";
+"Chapters %@" = "第%@章";
+"%lld chapters a group" = "每组%lld章";
