@@ -129,8 +129,8 @@ jobs:
       - checkout
       - restore_cache:
           keys:
-            - apple-native-v1-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}-{{ checksum "Scripts/build-apple-aether.sh" }}
-            - apple-native-v1-
+            - apple-native-v2-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}-{{ checksum "Scripts/build-apple-aether.sh" }}
+            - apple-native-v2-
       - run:
           name: Probe
           command: |
@@ -166,7 +166,7 @@ jobs:
             done
       - save_cache:
           when: always
-          key: apple-native-v1-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}-{{ checksum "Scripts/build-apple-aether.sh" }}
+          key: apple-native-v2-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}-{{ checksum "Scripts/build-apple-aether.sh" }}
           paths:
             - ~/Library/Caches/tvbox-ffmpeg
             - ~/Library/Caches/tvbox-libass
