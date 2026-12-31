@@ -4,10 +4,31 @@
 # so 4 of 5 CLI bundles can package+smoke natively. mac-x64 is left out of trial 1
 # (needs an x64 JDK under Rosetta for jlink; add after arm64 passes).
 # Free plan: 30,000 credits/mo; mac m4pro.medium = 200 credits/min (~150 mac min if spent alone).
+# NOTE: Vendor/*.xcframework are symlinks into build/ (not Git LFS), so the mac job
+# builds Apple deps via Scripts/build-apple-*.sh (same order as Scripts/verify.sh)
+# before `swift test`. git lfs pull still runs after every checkout as requested.
 
 version: 2.1
 
 commands:
+  lfs-pull-unix:
+    steps:
+      - run:
+          name: Git LFS pull
+          command: |
+            if ! git lfs version >/dev/null 2>&1; then
+              if command -v brew >/dev/null 2>&1; then
+                brew install git-lfs
+              elif command -v apt-get >/dev/null 2>&1; then
+                sudo apt-get update && sudo apt-get install -y git-lfs
+              else
+                echo "git-lfs is not available on this executor" >&2
+                exit 1
+              fi
+            fi
+            git lfs install --local
+            git lfs pull
+            git lfs ls-files | head -20
   install-tools-unix:
     parameters:
       jdk-arch:
@@ -27,7 +48,6 @@ commands:
             mkdir -p "$HOME/tools"
             curl -fsSL -o /tmp/jdk.tar.gz "https://api.adoptium.net/v3/binary/latest/21/ga/<< parameters.jdk-os >>/<< parameters.jdk-arch >>/jdk/hotspot/normal/eclipse"
             mkdir -p "$HOME/tools/jdk21" && tar -xzf /tmp/jdk.tar.gz -C "$HOME/tools/jdk21" --strip-components=1
-            # macOS tarball nests Contents/Home
             if [ -d "$HOME/tools/jdk21/Contents/Home" ]; then mv "$HOME/tools/jdk21/Contents/Home" "$HOME/tools/jdk21-home"; rm -rf "$HOME/tools/jdk21"; mv "$HOME/tools/jdk21-home" "$HOME/tools/jdk21"; fi
             curl -fsSL -o /tmp/maven.tar.gz https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz
             tar -xzf /tmp/maven.tar.gz -C "$HOME/tools"
@@ -72,6 +92,7 @@ jobs:
     resource_class: m4pro.medium
     steps:
       - checkout
+      - lfs-pull-unix
       - run:
           name: Probe
           command: |
@@ -88,6 +109,27 @@ jobs:
       - run:
           name: Xcode schemes (main-app trial-2 prep)
           command: xcodebuild -list -project TVBox.xcodeproj || true
+      - run:
+          name: Install Apple build tools
+          command: |
+            brew install cmake meson ninja nasm pkg-config autoconf automake libtool yasm || true
+            for t in cmake meson ninja nasm pkg-config autoconf automake yasm; do command -v "$t" || echo "missing $t"; done
+          no_output_timeout: 30m
+      - run:
+          name: Build Apple dependencies (ffmpeg/libass/sherpa/mpv/aether)
+          command: |
+            mkdir -p build
+            Scripts/build-apple-ffmpeg.sh
+            Scripts/build-apple-libass.sh
+            Scripts/build-apple-sherpa-onnx.sh
+            Scripts/build-apple-mpv.sh
+            Scripts/build-apple-aether.sh
+            ls Vendor/FFmpeg/ Vendor/MPV/ Vendor/Sherpa/ 2>/dev/null || true
+          no_output_timeout: 60m
+      - run:
+          name: swift test
+          command: swift test --no-parallel
+          no_output_timeout: 30m
 
   linux-x64:
     machine:
@@ -95,6 +137,7 @@ jobs:
     resource_class: medium
     steps:
       - checkout
+      - lfs-pull-unix
       - run: uname -a; nproc
       - install-tools-unix:
           jdk-arch: x64
@@ -111,6 +154,7 @@ jobs:
     resource_class: arm.medium
     steps:
       - checkout
+      - lfs-pull-unix
       - run: uname -a; nproc
       - install-tools-unix:
           jdk-arch: aarch64
@@ -128,6 +172,14 @@ jobs:
     resource_class: windows.medium
     steps:
       - checkout
+      - run:
+          name: Git LFS pull
+          command: |
+            git lfs version
+            git lfs install --local
+            git lfs pull
+            if ($LASTEXITCODE -ne 0) { throw "git lfs pull failed: $LASTEXITCODE" }
+            git lfs ls-files | Select-Object -First 20
       - run:
           name: Probe
           command: |
@@ -159,6 +211,12 @@ jobs:
             set -e
             export JAVA_HOME="$(cygpath -u "$JAVA_HOME_WIN")"
             export PATH="$HOME/.local/bin:$HOME/zig/zig-x86_64-windows-0.14.1:$PATH"
+            if ! command -v mvn >/dev/null 2>&1; then
+              mkdir -p "$HOME/tools"
+              curl -fsSL https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz | tar -xz -C "$HOME/tools"
+              export PATH="$HOME/tools/apache-maven-3.9.9/bin:$PATH"
+            fi
+            mvn -version | head -1
             node --test Tools/yingxia-cli/test/*.test.mjs
             Tools/yingxia-cli/scripts/build-javahost.sh dist/javahost
             Tools/yingxia-cli/scripts/package.sh windows x64 dist/javahost out
