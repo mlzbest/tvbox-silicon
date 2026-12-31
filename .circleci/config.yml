@@ -16,6 +16,8 @@ commands:
         type: string
       node-os:
         type: string
+      jdk-os:
+        type: string
     steps:
       - run:
           name: Install uv, Temurin JDK 21, Maven, Node 24
@@ -23,7 +25,7 @@ commands:
             set -e
             curl -LsSf https://astral.sh/uv/install.sh | sh
             mkdir -p "$HOME/tools"
-            curl -fsSL -o /tmp/jdk.tar.gz "https://api.adoptium.net/v3/binary/latest/21/ga/<< parameters.node-os >>/<< parameters.jdk-arch >>/jdk/hotspot/normal/eclipse"
+            curl -fsSL -o /tmp/jdk.tar.gz "https://api.adoptium.net/v3/binary/latest/21/ga/<< parameters.jdk-os >>/<< parameters.jdk-arch >>/jdk/hotspot/normal/eclipse"
             mkdir -p "$HOME/tools/jdk21" && tar -xzf /tmp/jdk.tar.gz -C "$HOME/tools/jdk21" --strip-components=1
             # macOS tarball nests Contents/Home
             if [ -d "$HOME/tools/jdk21/Contents/Home" ]; then mv "$HOME/tools/jdk21/Contents/Home" "$HOME/tools/jdk21-home"; rm -rf "$HOME/tools/jdk21"; mv "$HOME/tools/jdk21-home" "$HOME/tools/jdk21"; fi
@@ -79,6 +81,7 @@ jobs:
           jdk-arch: aarch64
           node-arch: arm64
           node-os: darwin
+          jdk-os: mac
       - cli-package-unix:
           os: macos
           arch: arm64
@@ -97,6 +100,7 @@ jobs:
           jdk-arch: x64
           node-arch: x64
           node-os: linux
+          jdk-os: linux
       - cli-package-unix:
           os: linux
           arch: x64
@@ -112,6 +116,7 @@ jobs:
           jdk-arch: aarch64
           node-arch: arm64
           node-os: linux
+          jdk-os: linux
       - cli-package-unix:
           os: linux
           arch: arm64
@@ -128,7 +133,8 @@ jobs:
           command: |
             [System.Environment]::OSVersion.VersionString
             node --version
-            Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
+            try { Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -ErrorAction Stop | Select-Object -ExpandProperty Name } catch { Write-Host 'no Adoptium dir' }
+            exit 0
       - run:
           name: Install uv + zig 0.14.1
           command: |
