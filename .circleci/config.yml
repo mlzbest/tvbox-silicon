@@ -8,6 +8,24 @@
 version: 2.1
 
 commands:
+  lfs-pull-unix:
+    steps:
+      - run:
+          name: Git LFS pull
+          command: |
+            if ! git lfs version >/dev/null 2>&1; then
+              if command -v brew >/dev/null 2>&1; then
+                brew install git-lfs
+              elif command -v apt-get >/dev/null 2>&1; then
+                sudo apt-get update && sudo apt-get install -y git-lfs
+              else
+                echo "git-lfs is not available on this executor" >&2
+                exit 1
+              fi
+            fi
+            git lfs install --local
+            git lfs pull
+            git lfs ls-files | head -20
   install-tools-unix:
     parameters:
       jdk-arch:
@@ -72,6 +90,7 @@ jobs:
     resource_class: m4pro.medium
     steps:
       - checkout
+      - lfs-pull-unix
       - run:
           name: Probe
           command: |
@@ -89,8 +108,8 @@ jobs:
           name: Xcode schemes (main-app trial-2 prep)
           command: xcodebuild -list -project TVBox.xcodeproj || true
       - run:
-            name: swift test
-            command: swift test
+          name: swift test
+          command: swift test
 
   linux-x64:
     machine:
@@ -98,6 +117,7 @@ jobs:
     resource_class: medium
     steps:
       - checkout
+      - lfs-pull-unix
       - run: uname -a; nproc
       - install-tools-unix:
           jdk-arch: x64
@@ -114,6 +134,7 @@ jobs:
     resource_class: arm.medium
     steps:
       - checkout
+      - lfs-pull-unix
       - run: uname -a; nproc
       - install-tools-unix:
           jdk-arch: aarch64
@@ -131,6 +152,15 @@ jobs:
     resource_class: windows.medium
     steps:
       - checkout
+      - run:
+          name: Git LFS pull
+          command: |
+            git lfs version
+            git lfs install --local
+            git lfs pull
+            if ($LASTEXITCODE -ne 0) { throw "git lfs pull failed: $LASTEXITCODE" }
+            git lfs ls-files | Select-Object -First 20
+            if ($LASTEXITCODE -ne 0) { throw "git lfs pull failed: $LASTEXITCODE" }
       - run:
           name: Probe
           command: |
@@ -159,7 +189,17 @@ jobs:
             & "$env:JAVA_HOME\bin\java.exe" -version
             $bash = 'C:\Program Files\Git\bin\bash.exe'
             if (-not (Test-Path $bash)) { $bash = (Get-Command bash).Source }
-            & $bash -lc 'set -e; export JAVA_HOME="$(cygpath -u "$JAVA_HOME")"; export PATH="$HOME/.local/bin:$HOME/zig/zig-x86_64-windows-0.14.1:$PATH"; node --test Tools/yingxia-cli/test/*.test.mjs; Tools/yingxia-cli/scripts/build-javahost.sh dist/javahost; Tools/yingxia-cli/scripts/package.sh windows x64 dist/javahost out; Tools/yingxia-cli/scripts/smoke.sh "$(cat out/stage-path.txt)"; ls -lh out/dist/'
+            @'
+            set -e
+            export JAVA_HOME="$(cygpath -u "$JAVA_HOME")"
+            export PATH="$HOME/.local/bin:$HOME/zig/zig-x86_64-windows-0.14.1:$PATH"
+            node --test Tools/yingxia-cli/test/*.test.mjs
+            Tools/yingxia-cli/scripts/build-javahost.sh dist/javahost
+            Tools/yingxia-cli/scripts/package.sh windows x64 dist/javahost out
+            Tools/yingxia-cli/scripts/smoke.sh "$(cat out/stage-path.txt)"
+            ls -lh out/dist/
+            '@ | Set-Content -Encoding ascii build-windows.sh
+            & $bash -l build-windows.sh
             if ($LASTEXITCODE -ne 0) { throw "windows CLI build failed: $LASTEXITCODE" }
       - store_artifacts:
           path: out/dist
