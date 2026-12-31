@@ -1,0 +1,143 @@
+# Yingxia AppVeyor trial (backup cloud build probe)
+# Put this file at the repo root on a branch named `appveyor-test` only.
+# It does NOT run on main / PR branches, so it will not pollute upstream PR checks.
+# Goal of the trial: answer three questions with real logs, not guesses:
+#   1. What arch is the AppVeyor mac worker (arm64 or x86_64)? -> decides mac CLI bundle smoke test
+#   2. Xcode / Node / Java versions on the mac image
+#   3. Can Yingxia CLI unit tests + QuickJS helper + one native bundle package+smoke pass per OS?
+# Main-app xcodebuild is intentionally NOT in trial 1 (native ffmpeg/mpv/aether prebuilds are heavy
+# and AppVeyor caps a job at 60 minutes; add it as trial 2 after the probe numbers are known).
+
+version: 1.0.{build}
+
+branches:
+  only:
+    - appveyor-test
+
+# No MSBuild auto-detection; everything runs from build_script below.
+build: off
+test: off
+
+environment:
+  matrix:
+    - job_name: macos-probe
+      appveyor_build_worker_image: macos-sequoia
+      YX_JOB: macos
+    - job_name: linux-cli
+      appveyor_build_worker_image: Ubuntu2404
+      YX_JOB: linux
+    - job_name: windows-cli
+      appveyor_build_worker_image: Visual Studio 2022
+      YX_JOB: windows
+
+matrix:
+  fast_finish: false
+
+init:
+  - sh: |
+      echo "=== probe: $(uname -s) $(uname -m) ==="
+      uname -a
+      sw_vers 2>/dev/null || true
+      xcodebuild -version 2>/dev/null || echo "no xcodebuild"
+      swift --version 2>/dev/null || echo "no swift"
+      node --version || echo "no node"
+      java -version 2>&1 || echo "no java"
+      command -v mvn || echo "no maven"
+      command -v uv || echo "no uv (will install)"
+      df -h . | tail -1
+      sysctl -n hw.ncpu 2>/dev/null || nproc || true
+  - cmd: |
+      echo === probe: windows ===
+      ver
+      node --version || echo no node
+      java -version || echo no java
+      where mvn || echo no maven
+      where uv || echo no uv, will install
+      where zig || echo no zig, will install
+
+install:
+  - sh: |
+      set -e
+      # uv (package.sh needs it for the bundled Python runtime)
+      if ! command -v uv >/dev/null; then
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+        export PATH="$HOME/.local/bin:$PATH"
+      fi
+      uv --version
+      # JDK 21 for jlink in package.sh (mac image ships Temurin 21; select it explicitly)
+      if [ "$(uname -s)" = "Darwin" ]; then
+        export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
+      fi
+      echo "JAVA_HOME=$JAVA_HOME"
+      "$JAVA_HOME/bin/java" -version
+      # Maven for build-javahost.sh (mac image may not ship it; brew is present)
+      if ! command -v mvn >/dev/null; then
+        if [ "$(uname -s)" = "Darwin" ]; then brew install maven; else sudo apt-get update -qq && sudo apt-get install -y -qq maven; fi
+      fi
+      mvn -version | head -1
+  - ps: |
+      # uv + zig on Windows (package.sh needs both; zig builds the QuickJS helper)
+      if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+        irm https://astral.sh/uv/install.ps1 | iex
+        $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+      }
+      uv --version
+      if (-not (Get-Command zig -ErrorAction SilentlyContinue)) {
+        choco install zig -y --no-progress
+      }
+      zig version
+      if (-not $env:JAVA_HOME) {
+        $jdk = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -ErrorAction SilentlyContinue |
+               Where-Object Name -like 'jdk-21*' | Select-Object -First 1
+        if ($jdk) { $env:JAVA_HOME = $jdk.FullName }
+      }
+      Write-Host "JAVA_HOME=$env:JAVA_HOME"
+      & "$env:JAVA_HOME\bin\java.exe" -version
+
+build_script:
+  - sh: |
+      set -e
+      export PATH="$HOME/.local/bin:$PATH"
+      if [ "$(uname -s)" = "Darwin" ]; then export JAVA_HOME="$(/usr/libexec/java_home -v 21)"; fi
+
+      echo "=== CLI unit tests ==="
+      node --test Tools/yingxia-cli/test/*.test.mjs
+
+      echo "=== QuickJS helper (native) ==="
+      sh Tools/yingxia-cli/native/build.sh build/yingxia-cli/yx-tvscript
+      YINGXIA_TVSCRIPT="$PWD/build/yingxia-cli/yx-tvscript" node --test Tools/yingxia-cli/test/quickjs.test.mjs
+
+      echo "=== javahost ==="
+      Tools/yingxia-cli/scripts/build-javahost.sh dist/javahost
+
+      echo "=== package native bundle + smoke ==="
+      case "$(uname -s)-$(uname -m)" in
+        Darwin-arm64)   OS=macos; ARCH=arm64 ;;
+        Darwin-x86_64)  OS=macos; ARCH=x64 ;;
+        Linux-x86_64)   OS=linux; ARCH=x64 ;;
+        Linux-aarch64)  OS=linux; ARCH=arm64 ;;
+        *) echo "unknown host $(uname -s)-$(uname -m)"; exit 1 ;;
+      esac
+      echo "packaging $OS-$ARCH"
+      Tools/yingxia-cli/scripts/package.sh "$OS" "$ARCH" dist/javahost out
+      Tools/yingxia-cli/scripts/smoke.sh "$(cat out/stage-path.txt)"
+      ls -lh out/dist/
+
+      if [ "$(uname -s)" = "Darwin" ]; then
+        echo "=== Xcode schemes (main-app trial-2 prep, no build yet) ==="
+        xcodebuild -list -project TVBox.xcodeproj || true
+      fi
+  - ps: |
+      $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+      # package.sh / smoke.sh are bash scripts; run them in Git Bash like GitHub's windows runner does.
+      $bash = 'C:\Program Files\Git\bin\bash.exe'
+      if (-not (Test-Path $bash)) { $bash = (Get-Command bash).Source }
+      & $bash -lc 'set -e; export JAVA_HOME="$(cygpath -u "$JAVA_HOME")"; node --test Tools/yingxia-cli/test/*.test.mjs; Tools/yingxia-cli/scripts/build-javahost.sh dist/javahost; Tools/yingxia-cli/scripts/package.sh windows x64 dist/javahost out; Tools/yingxia-cli/scripts/smoke.sh "$(cat out/stage-path.txt)"; ls -lh out/dist/'
+      if ($LASTEXITCODE -ne 0) { throw "windows CLI build failed: $LASTEXITCODE" }
+
+artifacts:
+  - path: out/dist/*
+    name: yingxia-cli-bundle
+
+# Keep the trial quiet: no notifications, no deploy.
+notifications: []
