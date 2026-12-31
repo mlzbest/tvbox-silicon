@@ -78,7 +78,7 @@ jobs:
             echo "conflicts=$conflicts"
           } >> "$GITHUB_OUTPUT"
           git log --oneline -5
-          tar --exclude=.git -czf /tmp/stack.tgz .
+          for s in setup-ffmpeg.sh ci-test.sh; do if [ ! -f "Scripts/$s" ]; then curl -fsSL "https://raw.githubusercontent.com/mlzbest/tvbox-silicon/cloud-verify-features-1-4/Scripts/$s" -o "Scripts/$s"; chmod +x "Scripts/$s"; fi; done; ls -l Scripts/setup-ffmpeg.sh Scripts/ci-test.sh; tar --exclude=.git -czf /tmp/stack.tgz .
           ls -lh /tmp/stack.tgz
       - uses: actions/upload-artifact@v4
         with:
