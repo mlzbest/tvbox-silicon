@@ -172,7 +172,9 @@ jobs:
           command: |
             set -e
             for entry in 'macOS|platform=macOS|mac' 'iOS|generic/platform=iOS|ios' 'tvOS|generic/platform=tvOS|tv'; do
-              IFS='|' read -r platform destination folder <<< "$entry"
+              platform=$(printf '%s' "$entry" | cut -d'|' -f1)
+              destination=$(printf '%s' "$entry" | cut -d'|' -f2)
+              folder=$(printf '%s' "$entry" | cut -d'|' -f3)
               echo "=== TVBox-$platform ==="
               time xcodebuild -project TVBox.xcodeproj -scheme "TVBox-$platform" \
                 -destination "$destination" -derivedDataPath "build/Verify-$folder" \
