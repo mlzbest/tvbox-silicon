@@ -131,6 +131,7 @@ jobs:
           keys:
             - apple-native-v2-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}-{{ checksum "Scripts/build-apple-aether.sh" }}
             - apple-native-v2-
+            - apple-native-v1-
       - run:
           name: Probe
           command: |
