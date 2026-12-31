@@ -66,60 +66,8 @@ commands:
           path: out/dist
 
 jobs:
-  macos-arm64:
-    macos:
-      xcode: 27.1.0
-    resource_class: m4pro.medium
-    steps:
-      - checkout
-      - run:
-          name: Probe
-          command: |
-            uname -a; sw_vers; xcodebuild -version; swift --version | head -1
-            sysctl -n hw.ncpu; df -h . | tail -1
-      - install-tools-unix:
-          jdk-arch: aarch64
-          node-arch: arm64
-          node-os: darwin
-          jdk-os: mac
-      - cli-package-unix:
-          os: macos
-          arch: arm64
-      - run:
-          name: Xcode schemes (main-app trial-2 prep)
-          command: xcodebuild -list -project TVBox.xcodeproj || true
 
-  linux-x64:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: medium
-    steps:
-      - checkout
-      - run: uname -a; nproc
-      - install-tools-unix:
-          jdk-arch: x64
-          node-arch: x64
-          node-os: linux
-          jdk-os: linux
-      - cli-package-unix:
-          os: linux
-          arch: x64
 
-  linux-arm64:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: arm.medium
-    steps:
-      - checkout
-      - run: uname -a; nproc
-      - install-tools-unix:
-          jdk-arch: aarch64
-          node-arch: arm64
-          node-os: linux
-          jdk-os: linux
-      - cli-package-unix:
-          os: linux
-          arch: arm64
 
   apple-app:
     macos:
@@ -207,18 +155,6 @@ jobs:
 workflows:
   trial:
     jobs:
-      - macos-arm64:
-          filters:
-            branches:
-              only: circleci-test
-      - linux-x64:
-          filters:
-            branches:
-              only: circleci-test
-      - linux-arm64:
-          filters:
-            branches:
-              only: circleci-test
       - apple-app:
           filters:
             branches:
