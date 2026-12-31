@@ -161,6 +161,9 @@ jobs:
             for s in ffmpeg libass sherpa-onnx mpv aether; do
               echo "=== build-apple-$s ==="; time Scripts/build-apple-$s.sh
             done
+            for t in ios tvos; do
+              echo "=== package-apple-runtime $t ==="; time Scripts/package-apple-runtime.sh "$t"
+            done
       - save_cache:
           when: always
           key: apple-native-v1-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}-{{ checksum "Scripts/build-apple-aether.sh" }}
@@ -170,11 +173,13 @@ jobs:
             - ~/Library/Caches/tvbox-sherpa-onnx
             - ~/Library/Caches/tvbox-mpv
             - ~/Library/Caches/tvbox-aether
+            - build/apple-runtime
+            - build/AppleRuntime
       - run:
           name: Build macOS + iOS + tvOS
           no_output_timeout: 60m
           command: |
-            set -e
+            failed=0
             for entry in 'macOS|platform=macOS|mac' 'iOS|generic/platform=iOS|ios' 'tvOS|generic/platform=tvOS|tv'; do
               platform=$(printf '%s' "$entry" | cut -d'|' -f1)
               destination=$(printf '%s' "$entry" | cut -d'|' -f2)
@@ -183,13 +188,14 @@ jobs:
               time xcodebuild -project TVBox.xcodeproj -scheme "TVBox-$platform" \
                 -destination "$destination" -derivedDataPath "build/Verify-$folder" \
                 CODE_SIGNING_ALLOWED=NO build > "build/verify-$folder.log" 2>&1 \
-                || { grep -E ': error:|\*\* BUILD FAILED' "build/verify-$folder.log" | head -30; tail -40 "build/verify-$folder.log"; exit 1; }
+                || { grep -E ': error:|\*\* BUILD FAILED' "build/verify-$folder.log" | head -30; tail -40 "build/verify-$folder.log"; failed=1; }
               grep -E 'BUILD SUCCEEDED' "build/verify-$folder.log" | tail -1
             done
-            Scripts/check-aether-frameworks.sh "build/Verify-mac/Build/Products/Debug/TVBox-macOS.app"
-            Scripts/check-aether-frameworks.sh "build/Verify-ios/Build/Products/Debug-iphoneos/TVBox-iOS.app"
-            Scripts/check-aether-frameworks.sh "build/Verify-tv/Build/Products/Debug-appletvos/TVBox-tvOS.app"
-            du -sh build/Verify-*/Build/Products/*/*.app
+            for app in build/Verify-*/Build/Products/*/*.app; do
+              echo "=== check-aether $app ==="; Scripts/check-aether-frameworks.sh "$app" || failed=1
+            done
+            du -sh build/Verify-*/Build/Products/*/*.app || true
+            exit $failed
       - store_artifacts:
           path: build/verify-mac.log
       - store_artifacts:
