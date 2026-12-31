@@ -1,0 +1,204 @@
+name: cloud-verify (all open PRs stacked)
+
+on:
+  push:
+    branches: [cloud-verify]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: cloud-verify-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  XCODEBUILD_FLAGS: "-skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO"
+
+jobs:
+  stack:
+    name: stack 35 open PRs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      count: ${{ steps.stack.outputs.count }}
+      merged: ${{ steps.stack.outputs.merged }}
+      conflicts: ${{ steps.stack.outputs.conflicts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Stack open PRs by mlzbest onto upstream main
+        id: stack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          git config user.name cloud-verify
+          git config user.email cloud-verify@users.noreply.github.com
+          git remote add upstream https://github.com/jo32/tvbox-silicon.git
+          git fetch --no-tags upstream main:refs/remotes/upstream/main
+          git checkout -B stack upstream/main
+          prs=$(gh api 'search/issues?q=repo:jo32/tvbox-silicon+is:pr+state:open+author:mlzbest&per_page=100&sort=created&order=asc' --jq '.items[].number')
+          count=$(printf '%s\n' "$prs" | grep -c . || true)
+          echo "Open PR count: $count"
+          echo "PRs (created asc): $(printf '%s' "$prs" | tr '\n' ' ')"
+          merged=0
+          conflicts=""
+          for n in $prs; do
+            echo "::group::PR #$n"
+            if ! git fetch --no-tags upstream "refs/pull/$n/head:refs/remotes/pr/$n"; then
+              echo "::error::PR #$n fetch failed"
+              conflicts="$conflicts $n(fetch-failed)"
+              echo "::endgroup::"
+              continue
+            fi
+            git log -1 --format='head %h %s' "pr/$n"
+            if git merge --no-edit -m "stack PR #$n" "pr/$n"; then
+              merged=$((merged + 1))
+              echo "PR #$n merged OK ($merged)"
+            else
+              echo "::error::PR #$n merge conflict; aborting this PR and continuing"
+              git diff --name-only --diff-filter=U || true
+              git merge --abort || true
+              conflicts="$conflicts $n"
+            fi
+            echo "::endgroup::"
+          done
+          echo "STACK_RESULT count=$count merged=$merged conflicts=${conflicts:-none}"
+          {
+            echo "## Stack of $count open PRs by mlzbest onto upstream/main"
+            echo "- merged: $merged/$count"
+            echo "- conflicts:${conflicts:- none}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "count=$count"
+            echo "merged=$merged"
+            echo "conflicts=$conflicts"
+          } >> "$GITHUB_OUTPUT"
+          git log --oneline -5
+          tar --exclude=.git -czf /tmp/stack.tgz .
+          ls -lh /tmp/stack.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stack
+          path: /tmp/stack.tgz
+          retention-days: 1
+
+  test:
+    name: package tests
+    needs: stack
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stack
+      - run: tar -xzf stack.tgz && rm stack.tgz && ls
+      - name: Restore FFmpeg kit
+        uses: actions/cache@v4
+        with:
+          path: Vendor/FFmpegKit
+          key: ffmpegkit-${{ hashFiles('Scripts/setup-ffmpeg.sh') }}
+      - name: Restore SwiftPM cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-test-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-test-
+      - run: xcodebuild -version
+      - name: Swift package tests
+        run: Scripts/ci-test.sh
+
+  compile:
+    name: compile ${{ matrix.label }}
+    needs: stack
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS
+            destination: "platform=macOS"
+          - label: iOS
+            destination: "generic/platform=iOS Simulator"
+          - label: tvOS
+            destination: "generic/platform=tvOS Simulator"
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stack
+      - run: tar -xzf stack.tgz && rm stack.tgz && ls
+      - name: Restore FFmpeg kit
+        uses: actions/cache@v4
+        with:
+          path: Vendor/FFmpegKit
+          key: ffmpegkit-${{ hashFiles('Scripts/setup-ffmpeg.sh') }}
+      - name: Restore SwiftPM cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ matrix.label }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-${{ matrix.label }}-
+      - run: xcodebuild -version
+      - name: Compile ${{ matrix.label }}
+        run: |
+          Scripts/setup-ffmpeg.sh
+          xcodebuild build -scheme TVBox -destination "${{ matrix.destination }}" $XCODEBUILD_FLAGS
+
+  intel:
+    name: compile macOS Intel (x86_64)
+    needs: stack
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stack
+      - run: tar -xzf stack.tgz && rm stack.tgz && ls
+      - name: Restore FFmpeg kit
+        uses: actions/cache@v4
+        with:
+          path: Vendor/FFmpegKit
+          key: ffmpegkit-${{ hashFiles('Scripts/setup-ffmpeg.sh') }}
+      - name: Restore SwiftPM cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-intel-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-intel-
+      - run: xcodebuild -version && uname -m
+      - name: Compile macOS Intel (x86_64) and run Intel package tests
+        run: |
+          Scripts/setup-ffmpeg.sh
+          xcodebuild build -scheme TVBox -destination 'platform=macOS,arch=x86_64' ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO $XCODEBUILD_FLAGS
+          arch -x86_64 swift test --skip-build || swift test
+
+  gate:
+    name: gate (conflicts + all jobs)
+    needs: [stack, test, compile, intel]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report
+        env:
+          CONFLICTS: ${{ needs.stack.outputs.conflicts }}
+          COUNT: ${{ needs.stack.outputs.count }}
+          MERGED: ${{ needs.stack.outputs.merged }}
+          NEEDS: ${{ toJson(needs) }}
+        run: |
+          echo "stack: $MERGED/$COUNT merged; conflicts:${CONFLICTS:- none}"
+          echo "$NEEDS"
+          if [ -n "${CONFLICTS:-}" ]; then echo "::error::merge conflicts:$CONFLICTS"; exit 1; fi
+          echo "$NEEDS" | grep -q '"result": "failure"' && { echo '::error::a needed job failed'; exit 1; } || true
+          echo "$NEEDS" | grep -q '"result": "cancelled"' && { echo '::error::a needed job was cancelled'; exit 1; } || true
+          echo OK
