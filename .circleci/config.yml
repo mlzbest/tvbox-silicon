@@ -121,6 +121,76 @@ jobs:
           os: linux
           arch: arm64
 
+  apple-app:
+    macos:
+      xcode: 27.1.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - apple-native-v1-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}-{{ checksum "Scripts/build-apple-aether.sh" }}
+            - apple-native-v1-
+      - run:
+          name: Probe
+          command: |
+            uname -a; sw_vers; xcodebuild -version; sysctl -n hw.ncpu; df -h . | tail -1
+      - install-tools-unix:
+          jdk-arch: aarch64
+          node-arch: arm64
+          node-os: darwin
+          jdk-os: mac
+      - run:
+          name: Build hosts (Java/Script/Python)
+          no_output_timeout: 30m
+          command: |
+            set -e
+            for h in java script python; do
+              echo "=== build-$h-host ==="; time Scripts/build-$h-host.sh
+            done
+            ls build/
+      - run:
+          name: Native prebuilds (ffmpeg/libass/sherpa/mpv/aether)
+          no_output_timeout: 60m
+          command: |
+            set -e
+            mkdir -p build
+            for s in ffmpeg libass sherpa-onnx mpv aether; do
+              echo "=== build-apple-$s ==="; time Scripts/build-apple-$s.sh
+            done
+      - save_cache:
+          key: apple-native-v1-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}-{{ checksum "Scripts/build-apple-aether.sh" }}
+          paths:
+            - ~/Library/Caches/tvbox-ffmpeg
+            - ~/Library/Caches/tvbox-libass
+            - ~/Library/Caches/tvbox-sherpa-onnx
+            - ~/Library/Caches/tvbox-mpv
+            - ~/Library/Caches/tvbox-aether
+      - run:
+          name: Build macOS + iOS + tvOS
+          no_output_timeout: 60m
+          command: |
+            set -e
+            for entry in 'macOS|platform=macOS|mac' 'iOS|generic/platform=iOS|ios' 'tvOS|generic/platform=tvOS|tv'; do
+              IFS='|' read -r platform destination folder <<< "$entry"
+              echo "=== TVBox-$platform ==="
+              time xcodebuild -project TVBox.xcodeproj -scheme "TVBox-$platform" \
+                -destination "$destination" -derivedDataPath "build/Verify-$folder" \
+                CODE_SIGNING_ALLOWED=NO build > "build/verify-$folder.log" 2>&1 \
+                || { grep -E ': error:|\*\* BUILD FAILED' "build/verify-$folder.log" | head -30; tail -40 "build/verify-$folder.log"; exit 1; }
+              grep -E 'BUILD SUCCEEDED' "build/verify-$folder.log" | tail -1
+            done
+            Scripts/check-aether-frameworks.sh "build/Verify-mac/Build/Products/Debug/TVBox-macOS.app"
+            Scripts/check-aether-frameworks.sh "build/Verify-ios/Build/Products/Debug-iphoneos/TVBox-iOS.app"
+            Scripts/check-aether-frameworks.sh "build/Verify-tv/Build/Products/Debug-appletvos/TVBox-tvOS.app"
+            du -sh build/Verify-*/Build/Products/*/*.app
+      - store_artifacts:
+          path: build/verify-mac.log
+      - store_artifacts:
+          path: build/verify-ios.log
+      - store_artifacts:
+          path: build/verify-tv.log
+
 workflows:
   trial:
     jobs:
@@ -133,6 +203,10 @@ workflows:
             branches:
               only: circleci-test
       - linux-arm64:
+          filters:
+            branches:
+              only: circleci-test
+      - apple-app:
           filters:
             branches:
               only: circleci-test
