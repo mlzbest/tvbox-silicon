@@ -67,6 +67,7 @@ jobs:
           command: swift test --no-parallel --skip 'Integration|Live|Smoke|Benchmark'
       - run:
           name: Compile iOS
+          when: always
           no_output_timeout: 5m
           command: |
             set -e
@@ -75,6 +76,7 @@ jobs:
             Scripts/check-aether-frameworks.sh "build/Verify-ios/Build/Products/Debug-iphoneos/TVBox-iOS.app" || true
       - run:
           name: Compile tvOS
+          when: always
           no_output_timeout: 5m
           command: |
             set -e
@@ -83,6 +85,7 @@ jobs:
             Scripts/check-aether-frameworks.sh "build/Verify-tv/Build/Products/Debug-appletvos/TVBox-tvOS.app" || true
       - run:
           name: Compile macOS
+          when: always
           no_output_timeout: 5m
           command: |
             set -e
