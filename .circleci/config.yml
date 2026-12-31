@@ -221,4 +221,4 @@ workflows:
       - apple-app:
           filters:
             branches:
-              only: circleci-test
+              only:  circleci-stack-7pr
