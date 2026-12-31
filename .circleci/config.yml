@@ -88,9 +88,9 @@ jobs:
       - run:
           name: Xcode schemes (main-app trial-2 prep)
           command: xcodebuild -list -project TVBox.xcodeproj || true
-    - run:
-          name: swift test
-          command: swift test
+      - run:
+            name: swift test
+            command: swift test
 
   linux-x64:
     machine:
