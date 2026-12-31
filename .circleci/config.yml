@@ -1,12 +1,10 @@
-# Yingxia CircleCI trial (backup cloud build)
+# Yingxia CircleCI trial (backup cloud build) — macOS only.
 # Runs only on the `circleci-test` branch; main / PR branches untouched.
-# Why CircleCI: M4 Pro arm64 mac (Xcode 27.1) + linux x64/arm64 + windows in one place,
-# so 4 of 5 CLI bundles can package+smoke natively. mac-x64 is left out of trial 1
-# (needs an x64 JDK under Rosetta for jlink; add after arm64 passes).
-# Free plan: 30,000 credits/mo; mac m4pro.medium = 200 credits/min (~150 mac min if spent alone).
+# Boss decision 2026-12-31: no Windows (and no Linux) compile here, macOS only.
+# M4 Pro arm64 mac, Xcode 27.1. Free plan: 30,000 credits/mo; m4pro.medium = 200 credits/min.
 # NOTE: Vendor/*.xcframework are symlinks into build/ (not Git LFS), so the mac job
 # builds Apple deps via Scripts/build-apple-*.sh (same order as Scripts/verify.sh)
-# before `swift test`. git lfs pull still runs after every checkout as requested.
+# before `swift test`. git lfs pull still runs after checkout as requested.
 
 version: 2.1
 
@@ -17,28 +15,12 @@ commands:
           name: Git LFS pull
           command: |
             if ! git lfs version >/dev/null 2>&1; then
-              if command -v brew >/dev/null 2>&1; then
-                brew install git-lfs
-              elif command -v apt-get >/dev/null 2>&1; then
-                sudo apt-get update && sudo apt-get install -y git-lfs
-              else
-                echo "git-lfs is not available on this executor" >&2
-                exit 1
-              fi
+              brew install git-lfs
             fi
             git lfs install --local
             git lfs pull
             git lfs ls-files | head -20
   install-tools-unix:
-    parameters:
-      jdk-arch:
-        type: string
-      node-arch:
-        type: string
-      node-os:
-        type: string
-      jdk-os:
-        type: string
     steps:
       - run:
           name: Install uv, Temurin JDK 21, Maven, Node 24
@@ -46,12 +28,12 @@ commands:
             set -e
             curl -LsSf https://astral.sh/uv/install.sh | sh
             mkdir -p "$HOME/tools"
-            curl -fsSL -o /tmp/jdk.tar.gz "https://api.adoptium.net/v3/binary/latest/21/ga/<< parameters.jdk-os >>/<< parameters.jdk-arch >>/jdk/hotspot/normal/eclipse"
+            curl -fsSL -o /tmp/jdk.tar.gz "https://api.adoptium.net/v3/binary/latest/21/ga/mac/aarch64/jdk/hotspot/normal/eclipse"
             mkdir -p "$HOME/tools/jdk21" && tar -xzf /tmp/jdk.tar.gz -C "$HOME/tools/jdk21" --strip-components=1
             if [ -d "$HOME/tools/jdk21/Contents/Home" ]; then mv "$HOME/tools/jdk21/Contents/Home" "$HOME/tools/jdk21-home"; rm -rf "$HOME/tools/jdk21"; mv "$HOME/tools/jdk21-home" "$HOME/tools/jdk21"; fi
             curl -fsSL -o /tmp/maven.tar.gz https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz
             tar -xzf /tmp/maven.tar.gz -C "$HOME/tools"
-            curl -fsSL -o /tmp/node.tar.gz "https://nodejs.org/dist/v24.24.0/node-v24.24.0-<< parameters.node-os >>-<< parameters.node-arch >>.tar.gz"
+            curl -fsSL -o /tmp/node.tar.gz "https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz"
             mkdir -p "$HOME/tools/node24" && tar -xzf /tmp/node.tar.gz -C "$HOME/tools/node24" --strip-components=1
             export JAVA_HOME="$HOME/tools/jdk21"
             export PATH="$HOME/tools/node24/bin:$HOME/tools/apache-maven-3.9.9/bin:$HOME/.local/bin:$PATH"
@@ -59,11 +41,6 @@ commands:
             echo "export JAVA_HOME=$HOME/tools/jdk21" >> "$BASH_ENV"
             echo "export PATH=$HOME/tools/node24/bin:$HOME/tools/apache-maven-3.9.9/bin:$HOME/.local/bin:\$PATH" >> "$BASH_ENV"
   cli-package-unix:
-    parameters:
-      os:
-        type: string
-      arch:
-        type: string
     steps:
       - run:
           name: CLI unit tests
@@ -77,9 +54,9 @@ commands:
           name: Build javahost
           command: Tools/yingxia-cli/scripts/build-javahost.sh dist/javahost
       - run:
-          name: Package << parameters.os >>-<< parameters.arch >> + smoke
+          name: Package macos-arm64 + smoke
           command: |
-            Tools/yingxia-cli/scripts/package.sh << parameters.os >> << parameters.arch >> dist/javahost out
+            Tools/yingxia-cli/scripts/package.sh macos arm64 dist/javahost out
             Tools/yingxia-cli/scripts/smoke.sh "$(cat out/stage-path.txt)"
             ls -lh out/dist/
       - store_artifacts:
@@ -98,14 +75,8 @@ jobs:
           command: |
             uname -a; sw_vers; xcodebuild -version; swift --version | head -1
             sysctl -n hw.ncpu; df -h . | tail -1
-      - install-tools-unix:
-          jdk-arch: aarch64
-          node-arch: arm64
-          node-os: darwin
-          jdk-os: mac
-      - cli-package-unix:
-          os: macos
-          arch: arm64
+      - install-tools-unix
+      - cli-package-unix
       - run:
           name: Xcode schemes (main-app trial-2 prep)
           command: xcodebuild -list -project TVBox.xcodeproj || true
@@ -131,122 +102,10 @@ jobs:
           command: swift test --no-parallel
           no_output_timeout: 30m
 
-  linux-x64:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: medium
-    steps:
-      - checkout
-      - lfs-pull-unix
-      - run: uname -a; nproc
-      - install-tools-unix:
-          jdk-arch: x64
-          node-arch: x64
-          node-os: linux
-          jdk-os: linux
-      - cli-package-unix:
-          os: linux
-          arch: x64
-
-  linux-arm64:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: arm.medium
-    steps:
-      - checkout
-      - lfs-pull-unix
-      - run: uname -a; nproc
-      - install-tools-unix:
-          jdk-arch: aarch64
-          node-arch: arm64
-          node-os: linux
-          jdk-os: linux
-      - cli-package-unix:
-          os: linux
-          arch: arm64
-
-  windows-x64:
-    machine:
-      image: windows-server-2022-gui:current
-      shell: powershell.exe -ExecutionPolicy Bypass
-    resource_class: windows.medium
-    steps:
-      - checkout
-      - run:
-          name: Git LFS pull
-          command: |
-            git lfs version
-            git lfs install --local
-            git lfs pull
-            if ($LASTEXITCODE -ne 0) { throw "git lfs pull failed: $LASTEXITCODE" }
-            git lfs ls-files | Select-Object -First 20
-      - run:
-          name: Probe
-          command: |
-            [System.Environment]::OSVersion.VersionString
-            node --version
-            try { Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -ErrorAction Stop | Select-Object -ExpandProperty Name } catch { Write-Host 'no Adoptium dir' }
-            exit 0
-      - run:
-          name: Install uv + zig 0.14.1
-          command: |
-            irm https://astral.sh/uv/install.ps1 | iex
-            Invoke-WebRequest 'https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip' -OutFile "$env:TEMP\zig.zip"
-            Expand-Archive "$env:TEMP\zig.zip" -DestinationPath "$env:USERPROFILE\zig" -Force
-      - run:
-          name: CLI tests + javahost + package windows-x64 + smoke
-          command: |
-            $jdk = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -ErrorAction SilentlyContinue |
-                   Where-Object Name -like 'jdk-21*' | Select-Object -First 1
-            if (-not $jdk) {
-              Invoke-WebRequest 'https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse' -OutFile "$env:TEMP\jdk21.zip"
-              Expand-Archive "$env:TEMP\jdk21.zip" -DestinationPath "$env:USERPROFILE\jdk21" -Force
-              $jdk = Get-ChildItem "$env:USERPROFILE\jdk21" -Directory | Select-Object -First 1
-            }
-            $env:JAVA_HOME = $jdk.FullName
-            Write-Host "JAVA_HOME=$env:JAVA_HOME"
-            & "$env:JAVA_HOME\bin\java.exe" -version
-            $env:JAVA_HOME_WIN = $env:JAVA_HOME
-            $script = @'
-            set -e
-            export JAVA_HOME="$(cygpath -u "$JAVA_HOME_WIN")"
-            export PATH="$HOME/.local/bin:$HOME/zig/zig-x86_64-windows-0.14.1:$PATH"
-            if ! command -v mvn >/dev/null 2>&1; then
-              mkdir -p "$HOME/tools"
-              curl -fsSL https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz | tar -xz -C "$HOME/tools"
-              export PATH="$HOME/tools/apache-maven-3.9.9/bin:$PATH"
-            fi
-            mvn -version | head -1
-            node --test Tools/yingxia-cli/test/*.test.mjs
-            Tools/yingxia-cli/scripts/build-javahost.sh dist/javahost
-            Tools/yingxia-cli/scripts/package.sh windows x64 dist/javahost out
-            Tools/yingxia-cli/scripts/smoke.sh "$(cat out/stage-path.txt)"
-            ls -lh out/dist/
-            '@
-            Set-Content -Path run-windows.sh -Value $script -Encoding ascii
-            $bash = 'C:\Program Files\Git\bin\bash.exe'
-            if (-not (Test-Path $bash)) { $bash = (Get-Command bash).Source }
-            & $bash run-windows.sh
-            if ($LASTEXITCODE -ne 0) { throw "windows CLI build failed: $LASTEXITCODE" }
-      - store_artifacts:
-          path: out/dist
-
 workflows:
   trial:
     jobs:
       - macos-arm64:
-          filters:
-            branches:
-              only: circleci-test
-      - linux-x64:
-          filters:
-            branches:
-              only: circleci-test
-      - linux-arm64:
-          filters:
-            branches:
-              only: circleci-test
-      - windows-x64:
           filters:
             branches:
               only: circleci-test
