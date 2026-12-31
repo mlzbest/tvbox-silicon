@@ -1,69 +1,13 @@
-# Yingxia CircleCI trial (backup cloud build)
-# Runs only on the `circleci-test` branch; main / PR branches untouched.
-# Why CircleCI: M4 Pro arm64 mac (Xcode 27.1) + linux x64/arm64 + windows in one place,
-# so 4 of 5 CLI bundles can package+smoke natively. mac-x64 is left out of trial 1
-# (needs an x64 JDK under Rosetta for jlink; add after arm64 passes).
-# Free plan: 30,000 credits/mo; mac m4pro.medium = 200 credits/min (~150 mac min if spent alone).
+# Yingxia CircleCI — three Apple platforms, mirroring GitHub Actions cloud-verify
+# (.github/workflows/cloud-verify.yml on cloud-verify branch): package tests +
+# compile macOS / iOS / tvOS. Boss 2026-12-31: no Windows compile.
+# Runs only on `circleci-test`. M4 Pro arm64, Xcode 27.1, 200 credits/min.
+# Vendor/*.xcframework are symlinks into build/ (not Git LFS): build Apple deps
+# via Scripts/build-apple-*.sh (verify.sh order) once, then test + 3 builds.
+# git lfs pull runs after checkout as requested. cloud-verify's setup-ffmpeg.sh /
+# ci-test.sh do not exist on this branch, so deps are built from source instead.
 
 version: 2.1
-
-commands:
-  install-tools-unix:
-    parameters:
-      jdk-arch:
-        type: string
-      node-arch:
-        type: string
-      node-os:
-        type: string
-      jdk-os:
-        type: string
-    steps:
-      - run:
-          name: Install uv, Temurin JDK 21, Maven, Node 24
-          command: |
-            set -e
-            curl -LsSf https://astral.sh/uv/install.sh | sh
-            mkdir -p "$HOME/tools"
-            curl -fsSL -o /tmp/jdk.tar.gz "https://api.adoptium.net/v3/binary/latest/21/ga/<< parameters.jdk-os >>/<< parameters.jdk-arch >>/jdk/hotspot/normal/eclipse"
-            mkdir -p "$HOME/tools/jdk21" && tar -xzf /tmp/jdk.tar.gz -C "$HOME/tools/jdk21" --strip-components=1
-            # macOS tarball nests Contents/Home
-            if [ -d "$HOME/tools/jdk21/Contents/Home" ]; then mv "$HOME/tools/jdk21/Contents/Home" "$HOME/tools/jdk21-home"; rm -rf "$HOME/tools/jdk21"; mv "$HOME/tools/jdk21-home" "$HOME/tools/jdk21"; fi
-            curl -fsSL -o /tmp/maven.tar.gz https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz
-            tar -xzf /tmp/maven.tar.gz -C "$HOME/tools"
-            curl -fsSL -o /tmp/node.tar.gz "https://nodejs.org/dist/v24.24.0/node-v24.24.0-<< parameters.node-os >>-<< parameters.node-arch >>.tar.gz"
-            mkdir -p "$HOME/tools/node24" && tar -xzf /tmp/node.tar.gz -C "$HOME/tools/node24" --strip-components=1
-            export JAVA_HOME="$HOME/tools/jdk21"
-            export PATH="$HOME/tools/node24/bin:$HOME/tools/apache-maven-3.9.9/bin:$HOME/.local/bin:$PATH"
-            node --version; "$JAVA_HOME/bin/java" -version; mvn -version | head -1; uv --version
-            echo "export JAVA_HOME=$HOME/tools/jdk21" >> "$BASH_ENV"
-            echo "export PATH=$HOME/tools/node24/bin:$HOME/tools/apache-maven-3.9.9/bin:$HOME/.local/bin:\$PATH" >> "$BASH_ENV"
-  cli-package-unix:
-    parameters:
-      os:
-        type: string
-      arch:
-        type: string
-    steps:
-      - run:
-          name: CLI unit tests
-          command: node --test Tools/yingxia-cli/test/*.test.mjs
-      - run:
-          name: QuickJS helper + test
-          command: |
-            sh Tools/yingxia-cli/native/build.sh build/yingxia-cli/yx-tvscript
-            YINGXIA_TVSCRIPT="$PWD/build/yingxia-cli/yx-tvscript" node --test Tools/yingxia-cli/test/quickjs.test.mjs
-      - run:
-          name: Build javahost
-          command: Tools/yingxia-cli/scripts/build-javahost.sh dist/javahost
-      - run:
-          name: Package << parameters.os >>-<< parameters.arch >> + smoke
-          command: |
-            Tools/yingxia-cli/scripts/package.sh << parameters.os >> << parameters.arch >> dist/javahost out
-            Tools/yingxia-cli/scripts/smoke.sh "$(cat out/stage-path.txt)"
-            ls -lh out/dist/
-      - store_artifacts:
-          path: out/dist
 
 jobs:
   macos-arm64:
@@ -73,139 +17,55 @@ jobs:
     steps:
       - checkout
       - run:
+          name: Git LFS pull
+          command: |
+            if ! git lfs version >/dev/null 2>&1; then brew install git-lfs; fi
+            git lfs install --local
+            git lfs pull
+            git lfs ls-files | head -20
+      - run:
           name: Probe
           command: |
             uname -a; sw_vers; xcodebuild -version; swift --version | head -1
             sysctl -n hw.ncpu; df -h . | tail -1
-      - install-tools-unix:
-          jdk-arch: aarch64
-          node-arch: arm64
-          node-os: darwin
-          jdk-os: mac
-      - cli-package-unix:
-          os: macos
-          arch: arm64
+            xcodebuild -list -project TVBox.xcodeproj || true
       - run:
-          name: Xcode schemes (main-app trial-2 prep)
-          command: xcodebuild -list -project TVBox.xcodeproj || true
-
-  linux-x64:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: medium
-    steps:
-      - checkout
-      - run: uname -a; nproc
-      - install-tools-unix:
-          jdk-arch: x64
-          node-arch: x64
-          node-os: linux
-          jdk-os: linux
-      - cli-package-unix:
-          os: linux
-          arch: x64
-
-  linux-arm64:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: arm.medium
-    steps:
-      - checkout
-      - run: uname -a; nproc
-      - install-tools-unix:
-          jdk-arch: aarch64
-          node-arch: arm64
-          node-os: linux
-          jdk-os: linux
-      - cli-package-unix:
-          os: linux
-          arch: arm64
-
-  windows-x64:
-    machine:
-      image: windows-server-2022-gui:current
-      shell: powershell.exe -ExecutionPolicy Bypass
-    resource_class: windows.medium
-    steps:
-      - checkout
-      - run:
-          name: Probe
+          name: Install Apple build tools
           command: |
-            [System.Environment]::OSVersion.VersionString
-            node --version
-            try { Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -ErrorAction Stop | Select-Object -ExpandProperty Name } catch { Write-Host 'no Adoptium dir' }
-            exit 0
-      - restore_cache:
-          keys:
-            - windows-tools-v1
+            brew install cmake meson ninja nasm pkg-config autoconf automake libtool yasm || true
+            for t in cmake meson ninja nasm pkg-config autoconf automake yasm; do command -v "$t" || echo "missing $t"; done
+          no_output_timeout: 30m
       - run:
-          name: Install uv + zig 0.14.1 + Maven (cached)
+          name: Build Apple dependencies (ffmpeg/libass/sherpa/mpv/aether)
           command: |
-            if (-not (Test-Path "$env:USERPROFILE\.local\bin\uv.exe")) { irm https://astral.sh/uv/install.ps1 | iex }
-            if (-not (Test-Path "$env:USERPROFILE\zig\zig-x86_64-windows-0.14.1\zig.exe")) {
-              Invoke-WebRequest 'https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip' -OutFile "$env:TEMP\zig.zip"
-              Expand-Archive "$env:TEMP\zig.zip" -DestinationPath "$env:USERPROFILE\zig" -Force
-            }
-            if (-not (Test-Path "$env:USERPROFILE\tools\apache-maven-3.9.9\bin\mvn.cmd")) {
-              Invoke-WebRequest 'https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.zip' -OutFile "$env:TEMP\maven.zip"
-              New-Item -ItemType Directory -Force "$env:USERPROFILE\tools" | Out-Null
-              Expand-Archive "$env:TEMP\maven.zip" -DestinationPath "$env:USERPROFILE\tools" -Force
-            }
-            & "$env:USERPROFILE\tools\apache-maven-3.9.9\bin\mvn.cmd" -version | Select-Object -First 1
-      - save_cache:
-          key: windows-tools-v1
-          paths:
-            - C:\Users\circleci\zig
-            - C:\Users\circleci\.local
-            - C:\Users\circleci\tools
+            mkdir -p build
+            Scripts/build-apple-ffmpeg.sh
+            Scripts/build-apple-libass.sh
+            Scripts/build-apple-sherpa-onnx.sh
+            Scripts/build-apple-mpv.sh
+            Scripts/build-apple-aether.sh
+          no_output_timeout: 60m
       - run:
-          name: CLI tests + javahost + package windows-x64 + smoke
-          command: |
-            $jdk = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -ErrorAction SilentlyContinue |
-                   Where-Object Name -like 'jdk-21*' | Select-Object -First 1
-            if (-not $jdk) {
-              Invoke-WebRequest 'https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse' -OutFile "$env:TEMP\jdk21.zip"
-              Expand-Archive "$env:TEMP\jdk21.zip" -DestinationPath "$env:USERPROFILE\jdk21" -Force
-              $jdk = Get-ChildItem "$env:USERPROFILE\jdk21" -Directory | Select-Object -First 1
-            }
-            $env:JAVA_HOME = $jdk.FullName
-            Write-Host "JAVA_HOME=$env:JAVA_HOME"
-            & "$env:JAVA_HOME\bin\java.exe" -version
-            $env:JAVA_HOME_WIN = $env:JAVA_HOME
-            $script = @'
-            set -e
-            export JAVA_HOME="$(cygpath -u "$JAVA_HOME_WIN")"
-            export PATH="$HOME/.local/bin:$HOME/zig/zig-x86_64-windows-0.14.1:$HOME/tools/apache-maven-3.9.9/bin:$PATH"
-            node --test Tools/yingxia-cli/test/*.test.mjs
-            Tools/yingxia-cli/scripts/build-javahost.sh dist/javahost
-            Tools/yingxia-cli/scripts/package.sh windows x64 dist/javahost out
-            Tools/yingxia-cli/scripts/smoke.sh "$(cat out/stage-path.txt)"
-            ls -lh out/dist/
-            '@
-            Set-Content -Path run-windows.sh -Value $script -Encoding ascii
-            $bash = 'C:\Program Files\Git\bin\bash.exe'
-            if (-not (Test-Path $bash)) { $bash = (Get-Command bash).Source }
-            & $bash run-windows.sh
-            if ($LASTEXITCODE -ne 0) { throw "windows CLI build failed: $LASTEXITCODE" }
-      - store_artifacts:
-          path: out/dist
+          name: swift test (cloud-verify filter)
+          command: swift test --no-parallel --skip 'Integration|Live|Smoke|Benchmark'
+          no_output_timeout: 30m
+      - run:
+          name: Compile macOS
+          command: xcodebuild build -project TVBox.xcodeproj -target TVBox-macOS -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO
+          no_output_timeout: 30m
+      - run:
+          name: Compile iOS
+          command: xcodebuild build -project TVBox.xcodeproj -target TVBox-iOS -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
+          no_output_timeout: 30m
+      - run:
+          name: Compile tvOS
+          command: xcodebuild build -project TVBox.xcodeproj -target TVBox-tvOS -destination 'generic/platform=tvOS' CODE_SIGNING_ALLOWED=NO
+          no_output_timeout: 30m
 
 workflows:
   trial:
     jobs:
       - macos-arm64:
-          filters:
-            branches:
-              only: circleci-test
-      - linux-x64:
-          filters:
-            branches:
-              only: circleci-test
-      - linux-arm64:
-          filters:
-            branches:
-              only: circleci-test
-      - windows-x64:
           filters:
             branches:
               only: circleci-test
