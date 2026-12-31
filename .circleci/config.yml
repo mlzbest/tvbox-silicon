@@ -155,6 +155,8 @@ jobs:
           command: |
             set -e
             mkdir -p build
+            brew install cmake meson ninja nasm yasm git-lfs || true
+            git lfs pull
             for s in ffmpeg libass sherpa-onnx mpv aether; do
               echo "=== build-apple-$s ==="; time Scripts/build-apple-$s.sh
             done
@@ -166,7 +168,11 @@ jobs:
             - ~/Library/Caches/tvbox-sherpa-onnx
             - ~/Library/Caches/tvbox-mpv
             - ~/Library/Caches/tvbox-aether
-      - run:
+            - run:
+            name: swift test
+            no_output_timeout: 30m
+            command: swift test --no-parallel --skip 'Integration|Live|Smoke|Benchmark'
+            - run:
           name: Build macOS + iOS + tvOS
           no_output_timeout: 60m
           command: |
