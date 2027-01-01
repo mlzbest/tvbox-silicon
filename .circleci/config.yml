@@ -1,0 +1,224 @@
+# Yingxia CircleCI trial (backup cloud build)
+# CLI jobs run only on `circleci-test`; apple-app only on `widget-dashboard-stack`; main / PR branches untouched.
+# Why CircleCI: M4 Pro arm64 mac (Xcode 27.1) + linux x64/arm64 + windows in one place,
+# macos-arm64/linux-x64/linux-arm64 verified green 2026-12-31 (pipelines #2/#6).
+# windows-x64 dropped per owner instruction 2026-12-31; mac-x64 not in trial.
+# Free plan: 30,000 credits/mo; mac m4pro.medium = 200 credits/min (~150 mac min if spent alone).
+
+version: 2.1
+
+commands:
+  install-tools-unix:
+    parameters:
+      jdk-arch:
+        type: string
+      node-arch:
+        type: string
+      node-os:
+        type: string
+      jdk-os:
+        type: string
+    steps:
+      - run:
+          name: Install uv, Temurin JDK 21, Maven, Node 24
+          command: |
+            set -e
+            curl -LsSf https://astral.sh/uv/install.sh | sh
+            mkdir -p "$HOME/tools"
+            curl -fsSL -o /tmp/jdk.tar.gz "https://api.adoptium.net/v3/binary/latest/21/ga/<< parameters.jdk-os >>/<< parameters.jdk-arch >>/jdk/hotspot/normal/eclipse"
+            mkdir -p "$HOME/tools/jdk21" && tar -xzf /tmp/jdk.tar.gz -C "$HOME/tools/jdk21" --strip-components=1
+            # macOS tarball nests Contents/Home
+            if [ -d "$HOME/tools/jdk21/Contents/Home" ]; then mv "$HOME/tools/jdk21/Contents/Home" "$HOME/tools/jdk21-home"; rm -rf "$HOME/tools/jdk21"; mv "$HOME/tools/jdk21-home" "$HOME/tools/jdk21"; fi
+            curl -fsSL -o /tmp/maven.tar.gz https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz
+            tar -xzf /tmp/maven.tar.gz -C "$HOME/tools"
+            curl -fsSL -o /tmp/node.tar.gz "https://nodejs.org/dist/v24.24.0/node-v24.24.0-<< parameters.node-os >>-<< parameters.node-arch >>.tar.gz"
+            mkdir -p "$HOME/tools/node24" && tar -xzf /tmp/node.tar.gz -C "$HOME/tools/node24" --strip-components=1
+            export JAVA_HOME="$HOME/tools/jdk21"
+            export PATH="$HOME/tools/node24/bin:$HOME/tools/apache-maven-3.9.9/bin:$HOME/.local/bin:$PATH"
+            node --version; "$JAVA_HOME/bin/java" -version; mvn -version | head -1; uv --version
+            echo "export JAVA_HOME=$HOME/tools/jdk21" >> "$BASH_ENV"
+            echo "export PATH=$HOME/tools/node24/bin:$HOME/tools/apache-maven-3.9.9/bin:$HOME/.local/bin:\$PATH" >> "$BASH_ENV"
+  cli-package-unix:
+    parameters:
+      os:
+        type: string
+      arch:
+        type: string
+    steps:
+      - run:
+          name: CLI unit tests
+          command: node --test Tools/yingxia-cli/test/*.test.mjs
+      - run:
+          name: QuickJS helper + test
+          command: |
+            sh Tools/yingxia-cli/native/build.sh build/yingxia-cli/yx-tvscript
+            YINGXIA_TVSCRIPT="$PWD/build/yingxia-cli/yx-tvscript" node --test Tools/yingxia-cli/test/quickjs.test.mjs
+      - run:
+          name: Build javahost
+          command: Tools/yingxia-cli/scripts/build-javahost.sh dist/javahost
+      - run:
+          name: Package << parameters.os >>-<< parameters.arch >> + smoke
+          command: |
+            Tools/yingxia-cli/scripts/package.sh << parameters.os >> << parameters.arch >> dist/javahost out
+            Tools/yingxia-cli/scripts/smoke.sh "$(cat out/stage-path.txt)"
+            ls -lh out/dist/
+      - store_artifacts:
+          path: out/dist
+
+jobs:
+  macos-arm64:
+    macos:
+      xcode: 27.1.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Probe
+          command: |
+            uname -a; sw_vers; xcodebuild -version; swift --version | head -1
+            sysctl -n hw.ncpu; df -h . | tail -1
+      - install-tools-unix:
+          jdk-arch: aarch64
+          node-arch: arm64
+          node-os: darwin
+          jdk-os: mac
+      - cli-package-unix:
+          os: macos
+          arch: arm64
+      - run:
+          name: Xcode schemes (main-app trial-2 prep)
+          command: xcodebuild -list -project TVBox.xcodeproj || true
+
+  linux-x64:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    steps:
+      - checkout
+      - run: uname -a; nproc
+      - install-tools-unix:
+          jdk-arch: x64
+          node-arch: x64
+          node-os: linux
+          jdk-os: linux
+      - cli-package-unix:
+          os: linux
+          arch: x64
+
+  linux-arm64:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: arm.medium
+    steps:
+      - checkout
+      - run: uname -a; nproc
+      - install-tools-unix:
+          jdk-arch: aarch64
+          node-arch: arm64
+          node-os: linux
+          jdk-os: linux
+      - cli-package-unix:
+          os: linux
+          arch: arm64
+
+  apple-app:
+    macos:
+      xcode: 27.1.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - apple-native-v1-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}-{{ checksum "Scripts/build-apple-aether.sh" }}
+            - apple-native-v1-
+      - run:
+          name: Probe
+          command: |
+            uname -a; sw_vers; xcodebuild -version; sysctl -n hw.ncpu; df -h . | tail -1
+      - install-tools-unix:
+          jdk-arch: aarch64
+          node-arch: arm64
+          node-os: darwin
+          jdk-os: mac
+      - run:
+          name: Install cmake (sherpa-onnx prebuild needs it)
+          command: brew install cmake
+      - run:
+          name: Build hosts (Java/Script/Python)
+          no_output_timeout: 30m
+          command: |
+            set -e
+            for h in java script python; do
+              echo "=== build-$h-host ==="; time Scripts/build-$h-host.sh
+            done
+            ls build/
+      - run:
+          name: Native prebuilds (ffmpeg/libass/sherpa/mpv/aether)
+          no_output_timeout: 60m
+          command: |
+            set -e
+            mkdir -p build
+            for s in ffmpeg libass sherpa-onnx mpv aether; do
+              echo "=== build-apple-$s ==="; time Scripts/build-apple-$s.sh
+            done
+            for t in ios tvos; do
+              echo "=== package-apple-runtime $t ==="; time Scripts/package-apple-runtime.sh "$t"
+            done
+      - save_cache:
+          when: always
+          key: apple-native-v1-{{ checksum "Scripts/build-apple-ffmpeg.sh" }}-{{ checksum "Scripts/build-apple-mpv.sh" }}-{{ checksum "Scripts/build-apple-aether.sh" }}
+          paths:
+            - ~/Library/Caches/tvbox-ffmpeg
+            - ~/Library/Caches/tvbox-libass
+            - ~/Library/Caches/tvbox-sherpa-onnx
+            - ~/Library/Caches/tvbox-mpv
+            - ~/Library/Caches/tvbox-aether
+            - build/apple-runtime
+            - build/AppleRuntime
+      - run:
+          name: Build macOS + iOS + tvOS
+          no_output_timeout: 60m
+          command: |
+            failed=0
+            for entry in 'macOS|platform=macOS|mac' 'iOS|generic/platform=iOS|ios' 'tvOS|generic/platform=tvOS|tv'; do
+              platform=$(printf '%s' "$entry" | cut -d'|' -f1)
+              destination=$(printf '%s' "$entry" | cut -d'|' -f2)
+              folder=$(printf '%s' "$entry" | cut -d'|' -f3)
+              echo "=== TVBox-$platform ==="
+              time xcodebuild -project TVBox.xcodeproj -scheme "TVBox-$platform" \
+                -destination "$destination" -derivedDataPath "build/Verify-$folder" \
+                CODE_SIGNING_ALLOWED=NO build > "build/verify-$folder.log" 2>&1 \
+                || { grep -E ': error:|\*\* BUILD FAILED' "build/verify-$folder.log" | head -30; tail -40 "build/verify-$folder.log"; failed=1; }
+              grep -E 'BUILD SUCCEEDED' "build/verify-$folder.log" | tail -1
+            done
+            for app in build/Verify-*/Build/Products/*/*.app; do
+              echo "=== check-aether $app ==="; Scripts/check-aether-frameworks.sh "$app" || failed=1
+            done
+            du -sh build/Verify-*/Build/Products/*/*.app || true
+            exit $failed
+      - store_artifacts:
+          path: build/verify-mac.log
+      - store_artifacts:
+          path: build/verify-ios.log
+      - store_artifacts:
+          path: build/verify-tv.log
+
+workflows:
+  trial:
+    jobs:
+      - macos-arm64:
+          filters:
+            branches:
+              only: circleci-test
+      - linux-x64:
+          filters:
+            branches:
+              only: circleci-test
+      - linux-arm64:
+          filters:
+            branches:
+              only: circleci-test
+      - apple-app:
+          filters:
+            branches:
+              only: widget-dashboard-stack
