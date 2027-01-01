@@ -61,6 +61,11 @@ final class PlaybackHistoryPersistence: @unchecked Sendable {
     /// nil without a database, or when it can't be read: then the caller reads the JSON file.
     func load() -> [PlaybackHistoryEntry]? {
         queue.sync {
+            // The file may have gone and been made again since this writer opened it.
+            if let held = database {
+                guard let current = UserDatabase.current(held) else { database = nil; return nil }
+                if current !== held { database = current; written = nil; sequence = 0 }
+            }
             guard let database else { return nil }
             do {
                 let rows = try database.write { db in
@@ -87,25 +92,37 @@ final class PlaybackHistoryPersistence: @unchecked Sendable {
     }
 
     /// The JSON file's entries, newest first, once each, no more than the limit; nil without the file, or when it can't
-    /// be read, which the log says.
+    /// be read, which the log says. A file that is there but can't be read (damaged, or past the limit) is kept
+    /// beside itself first (`DamagedFile`), so the next save to the file can't be what loses the old history.
+    /// An empty file is an empty history.
     static func entries(inFile file: URL, log: Diagnostics) -> [PlaybackHistoryEntry]? {
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        let data: Data
+        do { data = try Data(contentsOf: file) } catch {
+            log.record(.error, "history", "file read failed: \(describe(error))")
+            return nil
+        }
+        if data.isEmpty { return [] }
+        guard data.count <= 2 * 1024 * 1024 else {
+            DamagedFile.keep(data, of: file)
+            log.record(.error, "history", "file too large to read bytes=\(data.count); a copy is kept")
+            return nil
+        }
         do {
-            let data = try Data(contentsOf: file)
-            guard data.count <= 2 * 1024 * 1024 else {
-                log.record(.error, "history", "file too large to read bytes=\(data.count)")
-                return nil
-            }
             return PlaybackHistory.normalized(try JSONDecoder().decode([PlaybackHistoryEntry].self, from: data))
         } catch {
-            log.record(.error, "history", "file read failed: \(describe(error))")
+            DamagedFile.keep(data, of: file)
+            log.record(.error, "history", "file read failed: \(describe(error)); a copy is kept")
             return nil
         }
     }
 
-    /// The JSON file's entries as the history opened them.
+    /// The JSON file's entries as the history opened them. A file that is there but can't be read throws, so
+    /// the copy is not noted as done (`UserDatabase.importOnce`) and is tried again at the next launch instead
+    /// of the old history being ignored for good, as a damaged download list is (`DownloadIndex.List.load`).
     private static func importFile(_ file: URL, _ db: Database.Connection, _ log: Diagnostics) throws {
-        guard let entries = Self.entries(inFile: file, log: log) else { return }
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        guard let entries = Self.entries(inFile: file, log: log) else { throw CocoaError(.fileReadCorruptFile) }
         let encoder = JSONEncoder()
         for (index, entry) in entries.enumerated() {
             try db.execute("INSERT OR REPLACE INTO history(id, updated, seq, entry) VALUES (?, ?, ?, ?)",
@@ -191,6 +208,18 @@ final class PlaybackHistoryPersistence: @unchecked Sendable {
             updatePriority(save.entries, cache: save.cache)
             let outcome: Result
             do {
+                // Asked before every save, as the favorites ask: when the file went with its
+                // folder (or Caches was cleared on Apple TV) and another store made it again,
+                // this connection writes to the file that is gone, and only the rows that
+                // changed would reach the new one. A different connection takes the whole
+                // history (`written` forgotten, so `store` writes every row).
+                if let held = database {
+                    if let current = UserDatabase.current(held) {
+                        if current !== held { database = current; written = nil; sequence = 0 }
+                    } else {
+                        database = nil
+                    }
+                }
                 if let database {
                     try store(save.entries, in: database)
                 } else {
@@ -224,6 +253,12 @@ final class PlaybackHistoryPersistence: @unchecked Sendable {
         do {
             let rows = try database.write { db -> [String: PlaybackHistoryEntry] in
                 var rows: [String: PlaybackHistoryEntry]
+                if written == nil {
+                    // A file made again after the old one went: what is written here is the
+                    // history, so the JSON file an older build left is not copied over it at
+                    // the next launch. Already noted on the file that stayed: a no-op.
+                    try UserDatabase.importOnce("history", db) {}
+                }
                 if let written {
                     rows = written
                 } else {
