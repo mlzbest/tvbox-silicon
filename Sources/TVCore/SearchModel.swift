@@ -20,6 +20,10 @@ import Observation
     @ObservationIgnored private var omittedSources = Set<String>()
     /// Sources this search left out because they are failing (`SourceHealth.paused`); a retry asks them.
     public private(set) var paused: [Site] = []
+    /// Whether every eligible source was paused, so the empty state can say "all" only then: with
+    /// the chosen-source restriction on, one paused chosen source also asks nothing, but the rest
+    /// were left out by the restriction, not by failing.
+    public private(set) var everyEligiblePaused = false
     /// Keys of the sources this search asks: searchable, not hidden by the viewer, not paused.
     public private(set) var asking: Set<String> = []
     /// Asks only the first sources, each for a set time (#4925: Discover's title page); nil asks every source, each
@@ -349,7 +353,7 @@ import Observation
 
     public func reset() {
         stop()
-        draft = ""; keyword = ""; preferredYear = nil; results = []; completed = 0; total = 0; paused = []; asking = []; leftOut = []
+        draft = ""; keyword = ""; preferredYear = nil; results = []; completed = 0; total = 0; paused = []; everyEligiblePaused = false; asking = []; leftOut = []
         selectedSource = nil; scrollID = nil; stopped = false
         clearPages()
         store?.discard(owner: owner); storeRun = nil; subscriptionID = nil
@@ -366,12 +370,17 @@ import Observation
         return sites.filter { $0.id == chosen }
     }
 
-    /// The chosen source as this search keeps it: it stays chosen while it is in the subscription
-    /// at all, even when it is paused for failing. Dropping it then made `restricted` see no choice
-    /// and ask every source — the opposite of searching only the chosen one. A source no longer in
-    /// the subscription is dropped, and every source is asked, as before.
-    static func selection(_ preferred: String?, eligible: [Site]) -> String? {
-        eligible.contains { $0.id == preferred } ? preferred : nil
+    /// The chosen source as this search keeps it. With the chosen-source restriction on it stays
+    /// chosen while it is in the subscription at all, even when it is paused for failing: dropping
+    /// it then made `restricted` see no choice and ask every source — the opposite of searching
+    /// only the chosen one. With the restriction off a paused choice is dropped, as before: it has
+    /// no chip, so keeping it filtered the results to a source that was never asked, with nothing
+    /// highlighted to say so. A source no longer in the subscription is dropped either way.
+    static func selection(_ preferred: String?, eligible: [Site], paused: Set<String> = [],
+                          defaults: UserDefaults = .standard) -> String? {
+        guard eligible.contains(where: { $0.id == preferred }) else { return nil }
+        if let preferred, paused.contains(preferred), !defaults.bool(forKey: restrictsKey) { return nil }
+        return preferred
     }
 
     /// The source chosen in an earlier search, for this one to show again: only as the whole search
@@ -422,12 +431,12 @@ import Observation
         // Paused and asking, in one pass over the eligible sources.
         var held: [Site] = [], sites: [Site] = []
         for site in eligible { if failing.contains(site.id) { held.append(site) } else { sites.append(site) } }
-        paused = held
+        paused = held; everyEligiblePaused = !eligible.isEmpty && held.count == eligible.count
         let preferred = Self.carriedChoice() ?? picked
-        // Against `eligible`, not the unpaused `sites`: a paused chosen source stays chosen, so the
-        // restriction below asks nothing (it is listed as paused, and a retry asks it alone) instead
-        // of dropping the choice and asking every source.
-        selectedSource = Self.selection(preferred, eligible: eligible); scrollID = nil
+        // Against `eligible`, not the unpaused `sites`: with the restriction on, a paused chosen
+        // source stays chosen, so the restriction below asks nothing (it is listed as paused, and a
+        // retry asks it alone) instead of dropping the choice and asking every source.
+        selectedSource = Self.selection(preferred, eligible: eligible, paused: failing); scrollID = nil
         // #3307: with the chosen-source restriction on, the chosen source is the whole search and the others are
         // never asked, so a long list of them answers in the time of one. A chosen source that isn't in this
         // subscription leaves every source in.

@@ -3120,6 +3120,8 @@
 "Couldn’t open “%@”." = "‘%@’을(를) 열 수 없습니다.";
 "All Sources Paused" = "모든 소스 일시 정지됨";
 "All sources are paused after repeated failures, so nothing was searched." = "실패가 반복되어 모든 소스가 일시 정지되었으므로 아무것도 검색하지 않았습니다.";
+"Chosen Source Paused" = "선택한 소스 일시 정지됨";
+"The source you chose is paused after repeated failures, so nothing was searched." = "실패가 반복되어 선택한 소스가 일시 정지되었으므로 아무것도 검색하지 않았습니다.";
 "Already sent as issue #%@." = "이미 이슈 #%@(으)로 전송되었습니다.";
 "Already sent as issue #%@ on GitHub." = "이미 GitHub에 이슈 #%@(으)로 전송되었습니다.";
 "Already in Up Next" = "이미 ‘다음 재생’에 있음";
