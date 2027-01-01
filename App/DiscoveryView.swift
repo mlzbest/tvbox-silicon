@@ -1004,12 +1004,17 @@ struct GlobalSearchView: View {
                         let display = displayed
                         if model.total == 0 {
                             if !model.paused.isEmpty {
-                                // Every source was left out because it is failing: say so and offer the
+                                // Nothing was asked because of failing sources: say so and offer the
                                 // same retry as the no-results state, instead of claiming the device has
-                                // no searchable sources at all (#2864).
+                                // no searchable sources at all (#2864). "All" only when every eligible
+                                // source is paused: with the chosen-source restriction on, the chosen
+                                // one being paused also asks nothing, but the rest were left out by
+                                // the restriction, not by failing.
                                 EmptyResults(symbol: "wifi.exclamationmark",
-                                             title: L10n.text("All Sources Paused"),
-                                             message: L10n.text("All sources are paused after repeated failures, so nothing was searched."),
+                                             title: model.everyEligiblePaused ? L10n.text("All Sources Paused") : L10n.text("Chosen Source Paused"),
+                                             message: model.everyEligiblePaused
+                                                 ? L10n.text("All sources are paused after repeated failures, so nothing was searched.")
+                                                 : L10n.text("The source you chose is paused after repeated failures, so nothing was searched."),
                                              hasActions: true) {
                                     Button(L10n.text("Retry failed sources")) { model.resume(config: config, retryFailures: true) }
                                         .controlButton(prominent: true)
